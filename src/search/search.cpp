@@ -230,6 +230,7 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
             if (m.is_ep()) victim_val = PawnValue;
 
             if (stand_pat + victim_val + 200 < alpha && !m.is_promotion()) {
+                best_score = std::max(best_score, stand_pat + victim_val + 200);
                 continue;
             }
         }
