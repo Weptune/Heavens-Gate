@@ -33,6 +33,8 @@ public:
     static int eg_scale(const Board& board, int eg_white);
 
     static void set_mode(EvalMode mode) { current_mode_ = mode; }
+    // True when the last evaluate_fast call returned the material+PST shortcut.
+    static bool last_was_lazy() { return last_lazy_; }
     static EvalMode mode() { return current_mode_; }
 
 private:
@@ -40,6 +42,7 @@ private:
     static ScorePair side_totals(const Board& board, Color side);
 
     static thread_local EvalMode current_mode_;
+    static thread_local bool last_lazy_;
 };
 
 } // namespace heavensgate

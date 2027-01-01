@@ -9,6 +9,7 @@
 namespace heavensgate {
 
 thread_local EvalMode Evaluator::current_mode_ = EvalMode::MasterPositional;
+thread_local bool Evaluator::last_lazy_ = false;
 
 void Evaluator::init() {
     PST::init();
@@ -146,8 +147,10 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     const int base_eg = board.eg_material(Color::White) + board.eg_pst(Color::White) - board.eg_material(Color::Black) - board.eg_pst(Color::Black);
     const int base_white = (base_mg * phase + base_eg * (24 - phase)) / 24;
     const int simple = (board.side_to_move() == Color::White ? base_white : -base_white) + tempo;
+    last_lazy_ = true;
     if (beta < ScoreMate - 1000 && simple >= beta + LAZY_MARGIN) return simple;
     if (alpha > -ScoreMate + 1000 && simple <= alpha - LAZY_MARGIN) return simple;
+    last_lazy_ = false;
 
     // Full evaluation: taper once on the white-relative difference, with the
     // endgame scale applied to the EG part.

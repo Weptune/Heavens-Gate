@@ -495,7 +495,9 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
                               + 2 * non_pawn_corr_history_[c_idx][non_pawn_hash]
                               + 2 * major_corr_history_[c_idx][major_hash]) / 64;
         static_eval = std::clamp(raw_static_eval + total_corr, -ScoreMate + 1001, ScoreMate - 1001);
-        static_eval_valid = true;
+        // The lazy shortcut skips the positional terms; do not teach the
+        // correction tables the positional part as if it were an eval error.
+        static_eval_valid = !Evaluator::last_was_lazy();
 
         // TT Evaluation Refinement: Tighten static evaluation bounds using Transposition Table score
         eval = static_eval;
