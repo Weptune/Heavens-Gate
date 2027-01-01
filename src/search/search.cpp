@@ -746,6 +746,12 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             }
         }
 
+        // Push to the seventh rank: extend the move (the promotion is one ply away).
+        int push_extension = 0;
+        if (piece_type_of(attacker) == PieceType::Pawn && ply < 64) {
+            const int rel = us == Color::White ? static_cast<int>(rank_of(m.to())) : 7 - static_cast<int>(rank_of(m.to()));
+            if (rel == 6) push_extension = 1;
+        }
         if (ply < 256) {
             move_stack_[ply] = m;
             piece_stack_[ply] = board.piece_at(m.from());
@@ -758,7 +764,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         int score = 0;
 
         if (i == 0) {
-            int search_depth = depth - 1 + singular_extension;
+            int search_depth = depth - 1 + std::max(singular_extension, push_extension);
             score = -negamax_alphabeta(board, search_depth, ply + 1, -beta, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
         } else {
             int reduction = 0;
@@ -780,17 +786,17 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
                 score = -negamax_alphabeta(board, reduced_depth, ply + 1, -alpha - 1, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
             } else {
                 // Zero-window search
-                score = -negamax_alphabeta(board, depth - 1, ply + 1, -alpha - 1, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
+                score = -negamax_alphabeta(board, depth - 1 + push_extension, ply + 1, -alpha - 1, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
             }
 
             // If reduced search raised alpha (including score >= beta), re-search at full depth with zero window:
             if (reduction > 0 && score > alpha) {
-                score = -negamax_alphabeta(board, depth - 1, ply + 1, -alpha - 1, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
+                score = -negamax_alphabeta(board, depth - 1 + push_extension, ply + 1, -alpha - 1, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
             }
 
             // PVS Re-Search: If zero-window search raised alpha at a PV node (score < beta), re-search with full [alpha, beta] window!
             if (score > alpha && score < beta) {
-                score = -negamax_alphabeta(board, depth - 1, ply + 1, -beta, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
+                score = -negamax_alphabeta(board, depth - 1 + push_extension, ply + 1, -beta, -alpha, use_move_ordering, use_tt, Move(), child_node, static_eval);
             }
         }
 
