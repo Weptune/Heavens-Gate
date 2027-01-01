@@ -96,7 +96,8 @@ void build_params() {
 
 ScorePair white_terms(const Board& b) {
     const ScorePair w = Evaluator::positional_terms(b, Color::White), k = Evaluator::positional_terms(b, Color::Black);
-    return {w.mg - k.mg, w.eg - k.eg};
+    const ScorePair st = Evaluator::stm_terms_white(b);
+    return {w.mg - k.mg + st.mg, w.eg - k.eg + st.eg};
 }
 
 // Extracts coefficients for one position. Returns false for unusable positions.
@@ -153,7 +154,8 @@ double engine_unrounded(const Board& b) {
         return ScorePair(b.mg_material(c) + b.mg_pst(c) + pos.mg, b.eg_material(c) + b.eg_pst(c) + pos.eg);
     };
     const ScorePair w = totals(Color::White), k = totals(Color::Black);
-    const int mg = w.mg - k.mg, eg = w.eg - k.eg;
+    const ScorePair st = Evaluator::stm_terms_white(b);
+    const int mg = w.mg - k.mg + st.mg, eg = w.eg - k.eg + st.eg;
     const double tempo = (g_eval_params.tempo_mg * phase + g_eval_params.tempo_eg * (24 - phase)) / 24.0;
     return (mg * double(phase) + eg * (Evaluator::eg_scale(b, eg) / 64.0) * (24 - phase)) / 24.0
          + (b.side_to_move() == Color::White ? tempo : -tempo);
@@ -264,6 +266,16 @@ int main(int argc, char** argv) {
         else if (a == "--limit" && i + 1 < argc) limit = std::stoul(argv[++i]);
         else if (a == "--val" && i + 1 < argc) val_frac = std::stod(argv[++i]);
         else if (a == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
+        else if (a == "--only" && i + 1 < argc) {
+            // Tune only parameters whose names start with one of the comma-separated prefixes.
+            std::vector<std::string> prefixes; std::stringstream ss(argv[++i]); std::string item;
+            while (std::getline(ss, item, ',')) if (!item.empty()) prefixes.push_back(item);
+            for (auto& prm : params) {
+                bool keep = false;
+                for (const auto& pre : prefixes) keep |= prm.name.rfind(pre, 0) == 0;
+                if (!keep) prm.fixed = true;
+            }
+        }
         else { std::cerr << "unknown argument: " << a << "\n"; return 2; }
     }
     if (!parity_path.empty()) return parity(parity_path);

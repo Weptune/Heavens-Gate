@@ -49,6 +49,10 @@ public:
     static ScorePair evaluate_threats(const Board& board, Color side);
     static ScorePair evaluate_mobility(const Board& board, Color side);
     static ScorePair evaluate_material_imbalances(const Board& board, Color side);
+    // Side-to-move relative tropical threat term (see eval_params.hpp).
+    static ScorePair evaluate_stm_threats(const Board& board);
+    // Largest and second largest threat against side `victim` (pawn units).
+    static void tropical_threats(const Board& board, Color victim, int& t1, int& t2);
 };
 
 } // namespace heavensgate
