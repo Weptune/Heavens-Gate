@@ -257,6 +257,15 @@ static inline Bitboard pinned_pieces(const Board& board, Color us, Square ksq) {
     return pinned;
 }
 
+static inline bool square_attacked_occ(const Board& board, Square sq, Color by, Bitboard occ) {
+    if (AttackMasks::pawn_attacks(~by, sq) & board.pieces(make_piece(by, PieceType::Pawn))) return true;
+    if (AttackMasks::knight_attacks(sq) & board.pieces(make_piece(by, PieceType::Knight))) return true;
+    const Bitboard queens = board.pieces(make_piece(by, PieceType::Queen));
+    if (AttackMasks::bishop_attacks(sq, occ) & (board.pieces(make_piece(by, PieceType::Bishop)) | queens)) return true;
+    if (AttackMasks::rook_attacks(sq, occ) & (board.pieces(make_piece(by, PieceType::Rook)) | queens)) return true;
+    return (AttackMasks::king_attacks(sq) & board.pieces(make_piece(by, PieceType::King))) != 0;
+}
+
 static inline void filter_legal_moves(const Board& board, const MoveList& pseudo_moves, MoveList& legal_moves,
                                      bool stop_after_first = false) {
     legal_moves.clear();
@@ -294,7 +303,17 @@ static inline void filter_legal_moves(const Board& board, const MoveList& pseudo
         const Move& m = pseudo_moves[i];
         Square from = m.from();
 
-        // 1. King moves: verify with make_move (king cannot step into check)
+        // 1. King steps: legal iff the destination is not attacked once the king
+        // has left its square (so a slider cannot x-ray through it). A piece on
+        // the destination never attacks its own square, so a capture needs nothing more.
+        if (from == ksq && m.type() != MoveType::KingCastle && m.type() != MoveType::QueenCastle) {
+            if (!square_attacked_occ(board, m.to(), ~us, board.occupied() ^ square_bb(ksq))) {
+                legal_moves.push_back(m);
+                if (stop_after_first) return;
+            }
+            continue;
+        }
+        // Castling: verify with make_move.
         if (from == ksq) {
             mut_board.make_move(m);
             if (!MoveGenerator::in_check(mut_board, us)) {
