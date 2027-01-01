@@ -394,6 +394,22 @@ inline void apply_tuned_eval_params(EvalParams& p) {
     p.connected_passer_eg[3] = 30;
     p.connected_passer_eg[4] = 38;
     p.connected_passer_eg[5] = 49;
+    p.trop_threat1_mg = -19;
+    p.trop_threat1_eg = 12;
+    p.trop_threat2_mg = 18;
+    p.trop_threat2_eg = 22;
+    p.trop_king_mg[0] = -2;
+    p.trop_king_mg[1] = -1;
+    p.trop_king_mg[2] = -2;
+    p.trop_king_mg[3] = 7;
+    p.trop_king_mg[4] = 16;
+    p.trop_king_mg[5] = -10;
+    p.trop_king_eg[0] = 7;
+    p.trop_king_eg[1] = -3;
+    p.trop_king_eg[2] = 0;
+    p.trop_king_eg[3] = -7;
+    p.trop_king_eg[4] = -14;
+    p.trop_king_eg[5] = 13;
 }
 
 } // namespace heavensgate
