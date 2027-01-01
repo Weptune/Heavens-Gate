@@ -115,7 +115,7 @@ void SearchEngine::update_correction(size_t side, size_t pawn_idx, size_t white_
     apply(major_corr_history_[side][black_idx]);
 }
 
-int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) {
+int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply, bool first) {
     if (max_nodes_ && node_count_ >= max_nodes_) {
         time_stop_flag_.store(true, std::memory_order_relaxed);
         return 0;
@@ -226,6 +226,15 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
         MoveGenerator::generate_legal_moves(board, moves);
     } else {
         MoveGenerator::generate_capture_moves(board, moves);
+        // At the first quiescence ply also try quiet checks that do not lose material.
+        if (first && ply < 64) {
+            MoveList all;
+            MoveGenerator::generate_legal_moves(board, all);
+            for (const auto& m : all)
+                if (!m.is_capture() && !m.is_promotion() && moves.size() < 250
+                    && MoveGenerator::gives_check(board, m) && MovePicker::see_ge(board, m, 0))
+                    moves.push_back(m);
+        }
     }
 
     if (moves.empty()) {
@@ -467,7 +476,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
 
     // Reach search horizon -> enter Quiescence Search!
     if (depth <= 0) {
-        int q_eval = quiescence_search(board, alpha, beta, ply);
+        int q_eval = quiescence_search(board, alpha, beta, ply, true);
         if (json_node) {
             json_node->eval = q_eval;
         }
