@@ -374,7 +374,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             if (!compatible) tt_entry = nullptr;
         }
         if (tt_entry) {
-            if (!excluded_move && tt_entry->depth >= depth) {
+            if (!excluded_move && tt_entry->depth >= depth && (is_non_pv || tt_entry->bound == TTBound::Exact)) {
                 tt_score = tt_entry->score;
                 if (tt_score > ScoreMate - 1000) tt_score -= ply;
                 else if (tt_score < -ScoreMate + 1000) tt_score += ply;
