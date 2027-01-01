@@ -257,7 +257,7 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
         }
     }
 
-    TTBound bound = (best_score > orig_alpha) ? (in_chk ? TTBound::Exact : TTBound::Lower) : TTBound::Upper;
+    TTBound bound = (best_score > orig_alpha) ? TTBound::Exact : TTBound::Upper;
     tt().store(board.zobrist_key(), best_move, best_score, 0, bound, ply, board.halfmove_clock(), &tt_statistics_);
 
     return best_score;
