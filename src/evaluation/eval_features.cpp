@@ -414,6 +414,21 @@ ScorePair EvalFeatures::evaluate_king_safety(const Board& board, Color side) {
     score.mg -= ring * p.king_ring_attacks_mg + weak * p.weak_king_squares_mg;
     score.eg -= ring * p.king_ring_attacks_eg + weak * p.weak_king_squares_eg;
 
+    // 7. Tropical king danger: the terms above combined into one attack form d,
+    // then a max-plus polynomial of d, so that attack, checks and a broken
+    // shelter reinforce each other instead of adding independently.
+    if (attackers >= 1) {
+        const int shield = popcount(my_pawns & KingShieldMask[side_idx][static_cast<size_t>(ksq)]);
+        const int d = 2 * attacker_weight + 6 * nc + 4 * bc + 7 * rc + 6 * qc + 3 * weak + ring + 4 * std::max(0, 3 - shield);
+        static constexpr int knots[6] = {8, 16, 24, 32, 44, 56};
+        for (size_t k = 0; k < 6; ++k) {
+            const int h = d - knots[k];
+            if (h <= 0) break;
+            score.mg -= h * p.trop_king_mg[k];
+            score.eg -= h * p.trop_king_eg[k];
+        }
+    }
+
     return score;
 }
 
@@ -884,6 +899,48 @@ ScorePair EvalFeatures::evaluate_material_imbalances(const Board& board, Color s
     if (my_rooks >= 2) score.eg += P.imb_rook_pair_eg;
 
     return score;
+}
+
+} // namespace heavensgate
+
+namespace heavensgate {
+
+// Threat values against `victim`: a piece attacked by a cheaper enemy piece
+// loses the difference, an undefended attacked piece loses its value.
+void EvalFeatures::tropical_threats(const Board& board, Color victim, int& t1, int& t2) {
+    const auto& maps = attack_maps(board);
+    const Color opp = ~victim;
+    const size_t oi = static_cast<size_t>(opp), vi = static_cast<size_t>(victim);
+    const Bitboard by_pawn = maps.by_type[oi][0];
+    const Bitboard by_minor = by_pawn | maps.by_type[oi][1] | maps.by_type[oi][2];
+    const Bitboard by_rook = by_minor | maps.by_type[oi][3];
+    const Bitboard attacked = maps.all[oi], defended = maps.all[vi];
+    t1 = t2 = 0;
+    auto push = [&](int t) {
+        if (t > t1) { t2 = t1; t1 = t; }
+        else if (t > t2) t2 = t;
+    };
+    static constexpr int value[5] = {1, 3, 3, 5, 9};
+    for (int pt = 0; pt < 5; ++pt) {
+        const int v = value[pt];
+        const Bitboard own = board.pieces(make_piece(victim, static_cast<PieceType>(pt)));
+        for (Bitboard b = own & attacked; b;) {
+            const Bitboard sq = square_bb(pop_lsb(b));
+            int t = 0;
+            if (v > 1 && (sq & by_pawn)) t = v - 1;
+            else if (v >= 5 && (sq & by_minor)) t = v - 3;
+            else if (v == 9 && (sq & by_rook)) t = 4;
+            else if (!(sq & defended)) t = v;
+            if (t) push(t);
+        }
+    }
+}
+
+ScorePair EvalFeatures::evaluate_stm_threats(const Board& board) {
+    int t1, t2;
+    tropical_threats(board, board.side_to_move(), t1, t2);
+    const auto& p = g_eval_params;
+    return {-(t1 * p.trop_threat1_mg + t2 * p.trop_threat2_mg), -(t1 * p.trop_threat1_eg + t2 * p.trop_threat2_eg)};
 }
 
 } // namespace heavensgate

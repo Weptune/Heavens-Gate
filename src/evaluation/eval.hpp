@@ -29,6 +29,8 @@ public:
     // Uncached sum of every positional term for one side (no material/PST/tempo).
     // The single definition shared by the search eval and the tuners.
     static ScorePair positional_terms(const Board& board, Color side);
+    // Side-to-move dependent terms, as a white-relative pair (inside the EG scale).
+    static ScorePair stm_terms_white(const Board& board);
     // Endgame scale (0..64) for the white-relative EG difference.
     static int eg_scale(const Board& board, int eg_white);
 
