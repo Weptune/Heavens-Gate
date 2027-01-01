@@ -273,6 +273,41 @@ static inline void filter_legal_moves(const Board& board, const MoveList& pseudo
     Board& mut_board = const_cast<Board&>(board);
 
     if (MoveGenerator::in_check(board, us)) {
+        const Square ck = board.king_square(us);
+        if (static_cast<size_t>(ck) < 64) {
+            // Evasions without make/unmake: the king steps to an unattacked square;
+            // against a single checker another piece captures it or blocks the line,
+            // and a pinned piece can do neither. En passant is verified by playing it.
+            const Color them = ~us;
+            const Bitboard occ = board.occupied();
+            const Bitboard queens = board.pieces(make_piece(them, PieceType::Queen));
+            const Bitboard checkers =
+                (AttackMasks::pawn_attacks(us, ck) & board.pieces(make_piece(them, PieceType::Pawn)))
+                | (AttackMasks::knight_attacks(ck) & board.pieces(make_piece(them, PieceType::Knight)))
+                | (AttackMasks::bishop_attacks(ck, occ) & (board.pieces(make_piece(them, PieceType::Bishop)) | queens))
+                | (AttackMasks::rook_attacks(ck, occ) & (board.pieces(make_piece(them, PieceType::Rook)) | queens));
+            const bool double_check = (checkers & (checkers - 1)) != 0;
+            const Bitboard target = double_check || !checkers ? EmptyBB : (checkers | AttackMasks::between(ck, lsb(checkers)));
+            const Bitboard pinned_in_check = pinned_pieces(board, us, ck);
+            for (size_t i = 0; i < pseudo_moves.size(); ++i) {
+                const Move& m = pseudo_moves[i];
+                bool legal;
+                if (m.from() == ck && !m.is_castle()) {
+                    legal = !square_attacked_occ(board, m.to(), them, occ ^ square_bb(ck));
+                } else if (m.is_ep() || m.from() == ck || !checkers) {
+                    mut_board.make_move(m);
+                    legal = !MoveGenerator::in_check(mut_board, us);
+                    mut_board.unmake_move(m);
+                } else {
+                    legal = !double_check && test_bit(target, m.to()) && !test_bit(pinned_in_check, m.from());
+                }
+                if (legal) {
+                    legal_moves.push_back(m);
+                    if (stop_after_first) return;
+                }
+            }
+            return;
+        }
         for (size_t i = 0; i < pseudo_moves.size(); ++i) {
             mut_board.make_move(pseudo_moves[i]);
             if (!MoveGenerator::in_check(mut_board, us)) {
