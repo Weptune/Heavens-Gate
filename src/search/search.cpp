@@ -93,6 +93,28 @@ static int rule50_score(const Board& board, bool in_check, int ply) {
     return in_check && !MoveGenerator::has_legal_move(board) ? -ScoreMate + ply : ScoreDraw;
 }
 
+static inline uint64_t corr_mix(uint64_t x) noexcept {
+    x ^= x >> 33; x *= 0xFF51AFD7ED558CCDULL;
+    x ^= x >> 33; x *= 0xC4CEB9FE1A85EC53ULL;
+    x ^= x >> 33;
+    return x;
+}
+
+size_t SearchEngine::corr_index(uint64_t a, uint64_t b, uint64_t salt) noexcept {
+    return static_cast<size_t>(corr_mix(a ^ corr_mix(b ^ salt)) & (CorrSize - 1));
+}
+
+void SearchEngine::update_correction(size_t side, size_t pawn_idx, size_t white_idx, size_t black_idx, int diff, int depth) noexcept {
+    const int bonus = std::clamp(diff * depth / 8, -CorrLimit / 4, CorrLimit / 4);
+    auto apply = [bonus](int16_t& e) {
+        int v = e + bonus - e * std::abs(bonus) / CorrLimit;
+        e = static_cast<int16_t>(std::clamp(v, -CorrLimit, CorrLimit));
+    };
+    apply(corr_history_[side][pawn_idx]);
+    apply(non_pawn_corr_history_[side][white_idx]);
+    apply(major_corr_history_[side][black_idx]);
+}
+
 int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) {
     if (max_nodes_ && node_count_ >= max_nodes_) {
         time_stop_flag_.store(true, std::memory_order_relaxed);
@@ -449,25 +471,20 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
     bool improving = false;
     size_t c_idx = static_cast<size_t>(us);
 
-    uint64_t w_pawns = board.pieces(Piece::WhitePawn);
-    uint64_t b_pawns = board.pieces(Piece::BlackPawn);
-    size_t pawn_hash = static_cast<size_t>((w_pawns ^ (b_pawns * 0x9e3779b97f4a7c15ULL)) % 4096);
-
-    uint64_t w_minors = board.pieces(Piece::WhiteKnight) | board.pieces(Piece::WhiteBishop);
-    uint64_t b_minors = board.pieces(Piece::BlackKnight) | board.pieces(Piece::BlackBishop);
-    size_t non_pawn_hash = static_cast<size_t>((w_minors ^ (b_minors * 0x9e3779b97f4a7c15ULL)) % 4096);
-
-    uint64_t w_majors = board.pieces(Piece::WhiteRook) | board.pieces(Piece::WhiteQueen);
-    uint64_t b_majors = board.pieces(Piece::BlackRook) | board.pieces(Piece::BlackQueen);
-    size_t major_hash = static_cast<size_t>((w_majors ^ (b_majors * 0x9e3779b97f4a7c15ULL)) % 4096);
+    const size_t pawn_hash = corr_index(board.pieces(Piece::WhitePawn), board.pieces(Piece::BlackPawn), 0x51ED27A5C3B1E9F7ULL);
+    const size_t non_pawn_hash = corr_index(board.pieces(Piece::WhiteKnight) | board.pieces(Piece::WhiteBishop) | board.pieces(Piece::WhiteKing),
+                                            board.pieces(Piece::WhiteRook) | board.pieces(Piece::WhiteQueen), 0x2545F4914F6CDD1DULL);
+    const size_t major_hash = corr_index(board.pieces(Piece::BlackKnight) | board.pieces(Piece::BlackBishop) | board.pieces(Piece::BlackKing),
+                                         board.pieces(Piece::BlackRook) | board.pieces(Piece::BlackQueen), 0x9E3779B97F4A7C15ULL);
+    bool static_eval_valid = false;
 
     if (!in_chk && std::abs(beta) < ScoreMate - 1000) {
         raw_static_eval = Evaluator::evaluate_fast(board, alpha, beta);
-        int pawn_corr = corr_history_[c_idx][pawn_hash];
-        int non_pawn_corr = non_pawn_corr_history_[c_idx][non_pawn_hash];
-        int major_corr = major_corr_history_[c_idx][major_hash];
-        int total_corr = std::clamp((pawn_corr + non_pawn_corr + major_corr) / 256, -1024, 1024);
-        static_eval = raw_static_eval + total_corr;
+        const int total_corr = (3 * corr_history_[c_idx][pawn_hash]
+                              + 2 * non_pawn_corr_history_[c_idx][non_pawn_hash]
+                              + 2 * major_corr_history_[c_idx][major_hash]) / 64;
+        static_eval = std::clamp(raw_static_eval + total_corr, -ScoreMate + 1001, ScoreMate - 1001);
+        static_eval_valid = true;
 
         // TT Evaluation Refinement: Tighten static evaluation bounds using Transposition Table score
         eval = static_eval;
@@ -848,14 +865,11 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             if (use_tt && !excluded_move) {
                 tt().store(board.zobrist_key(), m, score, depth, TTBound::Lower, ply, board.halfmove_clock(), &tt_statistics_);
             }
-            if (!in_chk && raw_static_eval != 0 && std::abs(score) < ScoreMate - 1000 && !excluded_move) {
-                int err = score - raw_static_eval;
-                err = std::clamp(err, -1024, 1024);
-                int bonus = (err * depth) / 8;
-                bonus = std::clamp(bonus, -256, 256);
-                corr_history_[c_idx][pawn_hash] = std::clamp(corr_history_[c_idx][pawn_hash] + bonus, -1024, 1024);
-                non_pawn_corr_history_[c_idx][non_pawn_hash] = std::clamp(non_pawn_corr_history_[c_idx][non_pawn_hash] + bonus, -1024, 1024);
-                major_corr_history_[c_idx][major_hash] = std::clamp(major_corr_history_[c_idx][major_hash] + bonus, -1024, 1024);
+            // A fail-high is a lower bound: it says the static eval was too low
+            // only when the score is above it. Captures are explained by the capture.
+            if (static_eval_valid && !excluded_move && !m.is_capture() && !m.is_promotion()
+                && score > static_eval && std::abs(score) < ScoreMate - 1000) {
+                update_correction(c_idx, pawn_hash, non_pawn_hash, major_hash, score - static_eval, depth);
             }
             if (child_node) {
                 child_node->is_pruned = true;
@@ -869,14 +883,12 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         }
     }
 
-    if (!in_chk && raw_static_eval != 0 && std::abs(best_score) < ScoreMate - 1000 && !excluded_move) {
-        int err = best_score - raw_static_eval;
-        err = std::clamp(err, -1024, 1024);
-        int bonus = (err * depth) / 8;
-        bonus = std::clamp(bonus, -256, 256);
-        corr_history_[c_idx][pawn_hash] = std::clamp(corr_history_[c_idx][pawn_hash] + bonus, -1024, 1024);
-        non_pawn_corr_history_[c_idx][non_pawn_hash] = std::clamp(non_pawn_corr_history_[c_idx][non_pawn_hash] + bonus, -1024, 1024);
-        major_corr_history_[c_idx][major_hash] = std::clamp(major_corr_history_[c_idx][major_hash] + bonus, -1024, 1024);
+    // No move reached beta. An exact score corrects both ways; an upper bound
+    // (no move raised alpha) only says the static eval was too high.
+    if (static_eval_valid && !excluded_move && std::abs(best_score) < ScoreMate - 1000
+        && !(best_move.is_capture() && best_score > orig_alpha)
+        && (best_score > orig_alpha || best_score < static_eval)) {
+        update_correction(c_idx, pawn_hash, non_pawn_hash, major_hash, best_score - static_eval, depth);
     }
 
     if (use_tt && !time_stop_flag_ && !excluded_move) {

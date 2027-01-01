@@ -117,9 +117,15 @@ private:
     MovePicker& move_picker_;
     GameTreeExporter exporter_;
     MetricsTracker metrics_tracker_;
-    std::array<std::array<int, 4096>, 2> corr_history_{};
-    std::array<std::array<int, 4096>, 2> non_pawn_corr_history_{};
-    std::array<std::array<int, 4096>, 2> major_corr_history_{};
+    // Static-eval correction history, indexed by side to move. Entries are
+    // exponential averages of (search score - corrected static eval).
+    static constexpr int CorrSize = 16384;
+    static constexpr int CorrLimit = 1024;
+    std::array<std::array<int16_t, CorrSize>, 2> corr_history_{};            // pawn structure
+    std::array<std::array<int16_t, CorrSize>, 2> non_pawn_corr_history_{};   // white pieces
+    std::array<std::array<int16_t, CorrSize>, 2> major_corr_history_{};      // black pieces
+    static size_t corr_index(uint64_t a, uint64_t b, uint64_t salt) noexcept;
+    void update_correction(size_t side, size_t pawn_idx, size_t white_idx, size_t black_idx, int diff, int depth) noexcept;
     std::array<int, 256> eval_stack_{};
     std::array<Move, 256> move_stack_{};
     std::array<Piece, 256> piece_stack_{};
