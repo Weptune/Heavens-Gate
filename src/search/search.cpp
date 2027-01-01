@@ -194,7 +194,7 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
                                      board.pieces(Piece::WhiteRook) | board.pieces(Piece::WhiteQueen), 0x2545F4914F6CDD1DULL);
         const size_t bh = corr_index(board.pieces(Piece::BlackKnight) | board.pieces(Piece::BlackBishop) | board.pieces(Piece::BlackKing),
                                      board.pieces(Piece::BlackRook) | board.pieces(Piece::BlackQueen), 0x9E3779B97F4A7C15ULL);
-        const int corr = (3 * corr_history_[side][ph] + 2 * non_pawn_corr_history_[side][wh] + 2 * major_corr_history_[side][bh]) / 64;
+        const int corr = (3 * corr_history_[side][ph] + 2 * non_pawn_corr_history_[side][wh] + 2 * major_corr_history_[side][bh]) / 48;
         stand_pat = std::clamp(stand_pat + corr, -ScoreMate + 1001, ScoreMate - 1001);
     }
     // A stored bound that is tighter than the static eval is a better stand-pat.
@@ -493,7 +493,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         raw_static_eval = Evaluator::evaluate_fast(board, alpha, beta);
         const int total_corr = (3 * corr_history_[c_idx][pawn_hash]
                               + 2 * non_pawn_corr_history_[c_idx][non_pawn_hash]
-                              + 2 * major_corr_history_[c_idx][major_hash]) / 64;
+                              + 2 * major_corr_history_[c_idx][major_hash]) / 48;
         static_eval = std::clamp(raw_static_eval + total_corr, -ScoreMate + 1001, ScoreMate - 1001);
         static_eval_valid = true;
 
