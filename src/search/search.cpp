@@ -673,6 +673,12 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             }
         }
 
+        // History pruning: at low depth skip quiet moves whose combined history is strongly negative.
+        if (is_non_pv && depth <= 3 && !in_chk && is_quiet && !is_killer && !is_counter && i >= 1
+            && best_score > -ScoreMate + 1000 && total_hist < -4096 * depth) {
+            continue;
+        }
+
         // Fast Futility Pruning: Skip quiet moves at low depth if static eval is far below alpha (Zero make/unmake overhead)
         // Killer moves and countermoves are also protected from futility pruning.
         if (can_futility_prune && i >= 1 && is_quiet && !is_killer && !is_counter) {
