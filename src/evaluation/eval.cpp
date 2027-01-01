@@ -155,7 +155,10 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     const int mg = w.mg - b.mg, eg = w.eg - b.eg;
     const int scaled_eg = eg * eg_scale(board, eg) / 64;
     const int white_score = (mg * phase + scaled_eg * (24 - phase)) / 24;
-    return (board.side_to_move() == Color::White) ? (white_score + tempo) : (-white_score + tempo);
+    const int score = (board.side_to_move() == Color::White) ? (white_score + tempo) : (-white_score + tempo);
+    // Fifty-move rule: a score that has not changed the pawn structure or
+    // material for many moves is worth less, since the game is drifting to a draw.
+    return score * (200 - std::min(board.halfmove_clock(), 100)) / 200;
 }
 
 void Evaluator::reset_incremental_cache() {
