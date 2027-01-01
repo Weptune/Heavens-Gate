@@ -119,7 +119,7 @@ private:
     MetricsTracker metrics_tracker_;
     // Static-eval correction history, indexed by side to move. Entries are
     // exponential averages of (search score - corrected static eval).
-    static constexpr int CorrSize = 16384;
+    static constexpr int CorrSize = 65536;
     static constexpr int CorrLimit = 1024;
     std::array<std::array<int16_t, CorrSize>, 2> corr_history_{};            // pawn structure
     std::array<std::array<int16_t, CorrSize>, 2> non_pawn_corr_history_{};   // white pieces
