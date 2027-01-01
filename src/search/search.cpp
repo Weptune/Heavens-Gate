@@ -519,7 +519,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             int margin = std::max(60, g_search_params.rfp_margin) * depth - (improving ? 30 : 0);
             if (eval - margin >= beta) {
                 metrics_tracker_.add_cut();
-                return eval - margin;
+                return (eval + beta) / 2;
             }
         }
 
