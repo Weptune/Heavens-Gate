@@ -1187,6 +1187,7 @@ void SearchEngine::iterative_deepening_root(Board& board, int max_depth, uint64_
 
             if (current_best_score <= alpha) {
                 if (alpha <= -ScoreInfinity) break;
+                beta = (alpha + beta) / 2;
                 alpha = std::max(-ScoreInfinity, alpha - window_delta);
                 window_delta += window_delta / 2;
             } else if (current_best_score >= beta) {
