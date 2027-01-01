@@ -186,6 +186,17 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
 
     // In check there is no stand-pat: the evaluation would be computed and discarded.
     int stand_pat = in_chk ? -ScoreInfinity : Evaluator::evaluate_fast(board, alpha, beta);
+    if (!in_chk) {
+        // Same static-eval correction as the main search.
+        const size_t side = static_cast<size_t>(us);
+        const size_t ph = corr_index(board.pieces(Piece::WhitePawn), board.pieces(Piece::BlackPawn), 0x51ED27A5C3B1E9F7ULL);
+        const size_t wh = corr_index(board.pieces(Piece::WhiteKnight) | board.pieces(Piece::WhiteBishop) | board.pieces(Piece::WhiteKing),
+                                     board.pieces(Piece::WhiteRook) | board.pieces(Piece::WhiteQueen), 0x2545F4914F6CDD1DULL);
+        const size_t bh = corr_index(board.pieces(Piece::BlackKnight) | board.pieces(Piece::BlackBishop) | board.pieces(Piece::BlackKing),
+                                     board.pieces(Piece::BlackRook) | board.pieces(Piece::BlackQueen), 0x9E3779B97F4A7C15ULL);
+        const int corr = (3 * corr_history_[side][ph] + 2 * non_pawn_corr_history_[side][wh] + 2 * major_corr_history_[side][bh]) / 64;
+        stand_pat = std::clamp(stand_pat + corr, -ScoreMate + 1001, ScoreMate - 1001);
+    }
     // A stored bound that is tighter than the static eval is a better stand-pat.
     if (!in_chk && tt_entry && std::abs(tt_entry->score) < ScoreMate - 1000) {
         const int ts = tt_entry->score;
