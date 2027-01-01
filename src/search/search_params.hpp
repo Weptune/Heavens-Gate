@@ -5,7 +5,7 @@ namespace heavensgate {
 struct SearchParams {
     float lmr_divisor = 2.9500f;
     int lmr_hist_bonus = 425;
-    int lmr_hist_malus = 72;
+    int lmr_hist_malus = 300;
     int rfp_margin = 70;
     int futility_margin = 185;
     int see_bad_capture_slope = 102;
@@ -20,7 +20,7 @@ struct SearchParams {
     void reset() noexcept {
         lmr_divisor = 2.9500f;
         lmr_hist_bonus = 425;
-        lmr_hist_malus = 72;
+        lmr_hist_malus = 300;
         rfp_margin = 70;
         futility_margin = 185;
         see_bad_capture_slope = 102;
