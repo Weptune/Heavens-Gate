@@ -594,7 +594,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
     // 3.8 Singular Extensions (SE)
     // If TT move is promising at depth >= 7, check if all alternative moves fail low by at least singular_margin.
     int singular_extension = 0;
-    if (depth >= 7 && !in_chk && !excluded_move && tt_entry && tt_entry->bound != TTBound::Upper &&
+    if (depth >= 6 && !in_chk && !excluded_move && tt_entry && tt_entry->bound != TTBound::Upper &&
         tt_entry->depth >= depth - 3 && std::abs(tt_score) < ScoreMate - 1000 && static_cast<bool>(tt_move)) {
         int singular_margin = std::max(1, g_search_params.singular_margin) * depth;
         int singular_beta = tt_score - singular_margin;
