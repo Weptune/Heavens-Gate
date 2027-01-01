@@ -98,6 +98,16 @@ struct EvalParams {
     std::array<int, 32> king_danger_mg{}, king_danger_eg{};
     std::array<int, 3> pawn_storm_mg = {25, 55, 105};          // Enemy pawn 3, 2, 1 ranks from our shield.
     int king_open_file_mg = 50, king_open_file_eg = 15;
+    // Tropical (max-plus) terms.
+    // Threats against the side to move: it can answer one, so the tropical
+    // elementary symmetric polynomials e1 = max_i t_i and e2 - e1 (the second
+    // largest t_i) measure what it is about to lose. Units: pawns.
+    int trop_threat1_mg = 0, trop_threat1_eg = 0;
+    int trop_threat2_mg = 0, trop_threat2_eg = 0;
+    // King danger as a tropical polynomial of the attack form d:
+    // P(d) = sum_k c_k * max(0, d - knot_k), a convex piecewise-linear function
+    // (a max of affine functions) when every c_k >= 0.
+    std::array<int, 6> trop_king_mg{}, trop_king_eg{};
     int king_semi_open_file_mg = 32, king_semi_open_file_eg = 10;
     int trapped_bishop_deep_mg = 70, trapped_bishop_deep_eg = 110;
     int trapped_bishop_mg = 60, trapped_bishop_eg = 90;
@@ -270,6 +280,8 @@ struct EvalParams {
             {"rook_queen_file_mg", &rook_queen_file_mg, -400, 400}, {"rook_queen_file_eg", &rook_queen_file_eg, -400, 400},
             {"king_threat_mg", &king_threat_mg, -400, 400}, {"king_threat_eg", &king_threat_eg, -400, 400},
             {"restricted_mg", &restricted_mg, -400, 400}, {"restricted_eg", &restricted_eg, -400, 400},
+            {"trop_threat1_mg", &trop_threat1_mg, -400, 400}, {"trop_threat1_eg", &trop_threat1_eg, -400, 400},
+            {"trop_threat2_mg", &trop_threat2_mg, -400, 400}, {"trop_threat2_eg", &trop_threat2_eg, -400, 400},
         };
         auto table = [&](const char* name, int* data, size_t n) {
             for (size_t i = 0; i < n; ++i) refs.push_back({std::string(name) + "[" + std::to_string(i) + "]", data + i, -2000, 2000});
@@ -285,6 +297,8 @@ struct EvalParams {
         table("queen_mob_tab_eg", queen_mob_tab_eg.data(), queen_mob_tab_eg.size());
         table("king_danger_mg", king_danger_mg.data(), king_danger_mg.size());
         table("king_danger_eg", king_danger_eg.data(), king_danger_eg.size());
+        table("trop_king_mg", trop_king_mg.data(), trop_king_mg.size());
+        table("trop_king_eg", trop_king_eg.data(), trop_king_eg.size());
         table("passed_blocked_mg", passed_blocked_mg.data(), passed_blocked_mg.size());
         table("passed_blocked_eg", passed_blocked_eg.data(), passed_blocked_eg.size());
         table("passed_own_king_mg", passed_own_king_mg.data(), passed_own_king_mg.size());

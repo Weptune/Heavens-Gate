@@ -85,6 +85,11 @@ ScorePair Evaluator::side_totals(const Board& board, Color side) {
     return {mg_material + mg_pst + pos_total.mg, eg_material + eg_pst + pos_total.eg};
 }
 
+ScorePair Evaluator::stm_terms_white(const Board& board) {
+    const ScorePair st = EvalFeatures::evaluate_stm_threats(board);
+    return board.side_to_move() == Color::White ? st : ScorePair(-st.mg, -st.eg);
+}
+
 int Evaluator::evaluate_side(const Board& board, Color side) {
     const ScorePair t = side_totals(board, side);
     const int mg_weight = std::min(board.game_phase(), 24);
@@ -152,7 +157,8 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     // Full evaluation: taper once on the white-relative difference, with the
     // endgame scale applied to the EG part.
     const ScorePair w = side_totals(board, Color::White), b = side_totals(board, Color::Black);
-    const int mg = w.mg - b.mg, eg = w.eg - b.eg;
+    const ScorePair st = stm_terms_white(board);
+    const int mg = w.mg - b.mg + st.mg, eg = w.eg - b.eg + st.eg;
     const int scaled_eg = eg * eg_scale(board, eg) / 64;
     const int white_score = (mg * phase + scaled_eg * (24 - phase)) / 24;
     return (board.side_to_move() == Color::White) ? (white_score + tempo) : (-white_score + tempo);
