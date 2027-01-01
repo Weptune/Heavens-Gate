@@ -164,12 +164,21 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
 
     // In check there is no stand-pat: the evaluation would be computed and discarded.
     int stand_pat = in_chk ? -ScoreInfinity : Evaluator::evaluate_fast(board, alpha, beta);
+    // A stored bound that is tighter than the static eval is a better stand-pat.
+    if (!in_chk && tt_entry && std::abs(tt_entry->score) < ScoreMate - 1000) {
+        const int ts = tt_entry->score;
+        if ((tt_entry->bound == TTBound::Lower && ts > stand_pat)
+            || (tt_entry->bound == TTBound::Upper && ts < stand_pat))
+            stand_pat = ts;
+    }
     int best_score = stand_pat;
     Move best_move = Move();
 
     if (!in_chk) {
         if (stand_pat >= beta) {
-            return beta;
+            if (!tt_entry)
+                tt().store(board.zobrist_key(), Move(), stand_pat, 0, TTBound::Lower, ply, board.halfmove_clock(), &tt_statistics_);
+            return stand_pat;
         }
 
         if (stand_pat > alpha) {
@@ -240,7 +249,7 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
 
         if (score >= beta) {
             tt().store(board.zobrist_key(), m, score, 0, TTBound::Lower, ply, board.halfmove_clock(), &tt_statistics_);
-            return beta;
+            return score;
         }
 
         if (score > alpha) {
@@ -251,7 +260,7 @@ int SearchEngine::quiescence_search(Board& board, int alpha, int beta, int ply) 
     TTBound bound = (best_score > orig_alpha) ? (in_chk ? TTBound::Exact : TTBound::Lower) : TTBound::Upper;
     tt().store(board.zobrist_key(), best_move, best_score, 0, bound, ply, board.halfmove_clock(), &tt_statistics_);
 
-    return alpha;
+    return best_score;
 }
 
 int SearchEngine::negamax_minimax(Board& board, int depth, int ply, SearchTreeNode* json_node) {
