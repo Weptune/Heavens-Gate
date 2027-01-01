@@ -178,7 +178,10 @@ static bool tt_metadata_contract() {
                 // Production contract: interchangeable while both clocks are < 80, exact match otherwise.
                 for (int other : {0, 1, 79, 80, 98, 99})
                     if (entry.score_matches_rule50(other) != ((clock < 80 && other < 80) || clock == other)) return false;
-                ok &= expect_score("matching-clock cutoff (negamax)", SearchEngineTestAccess::negamax(*engine, b, 2, 3, alpha, beta), 900, b, before);
+                // At PV nodes only an exact score may cut, so bounds are probed with a null window.
+                const int na = bound == TTBound::Exact ? alpha : (bound == TTBound::Lower ? beta - 1 : alpha);
+                const int nb = bound == TTBound::Exact ? beta : (bound == TTBound::Lower ? beta : alpha + 1);
+                ok &= expect_score("matching-clock cutoff (negamax)", SearchEngineTestAccess::negamax(*engine, b, 2, 3, na, nb), 900, b, before);
                 ok &= expect_score("matching-clock cutoff (qsearch)", SearchEngineTestAccess::qsearch(*engine, b, alpha, beta, 3), 900, b, before);
             }
         }
