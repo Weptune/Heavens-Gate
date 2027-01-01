@@ -107,7 +107,7 @@ void TranspositionTable::store(uint64_t key, Move move, int score, int depth, TT
     }
 
     const bool same_position = have_current && current.bound != TTBound::None && current.key == key;
-    const bool can_replace = !same_position || bound == TTBound::Exact || depth >= current.depth || gen != current.generation;
+    const bool can_replace = !same_position || bound == TTBound::Exact || depth + 3 >= current.depth || gen != current.generation;
     if (can_replace) {
 #if defined(HG_TT_DIAGNOSTICS)
         if (statistics) ++statistics->diagnostics.stored;
