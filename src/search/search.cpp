@@ -540,7 +540,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
                 }
             } else {
                 metrics_tracker_.add_cut();
-                return beta;
+                return null_score >= ScoreMate - 1000 ? beta : null_score;
             }
         }
     }
@@ -859,7 +859,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             if (child_node) {
                 child_node->is_pruned = true;
             }
-            return beta;
+            return score;
         }
 
         if (score > alpha) {
