@@ -120,6 +120,7 @@ bool extract(Board& b, std::vector<Feature>& out, float& rm, float& re, uint8_t&
     const ScorePair base = white_terms(b);
     double lin_mg = 0, lin_eg = 0;
     for (size_t j = fd_begin; j < params.size(); ++j) {
+        if (params[j].fixed) continue;  // a fixed parameter stays inside rm/re
         int* ptr = params[j].engine_ptr;
         *ptr += 1;
         const ScorePair bumped = white_terms(b);
