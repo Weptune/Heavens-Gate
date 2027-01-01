@@ -494,6 +494,13 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             }
         }
 
+        // Razoring: far below alpha at low depth, verify with a null-window quiescence search.
+        if (is_non_pv && depth <= 3 && !excluded_move && eval + 200 + 200 * depth < alpha) {
+            const int razor_score = quiescence_search(board, alpha - 1, alpha, ply);
+            if (is_stopped()) return 0;
+            if (razor_score < alpha) return razor_score;
+        }
+
         // Forward Futility Pruning flag (checked per-move in the loop below)
         if (depth <= 4 && !excluded_move && eval + g_search_params.futility_margin * depth <= alpha) {
             can_futility_prune = true;
