@@ -124,7 +124,9 @@ private:
     std::array<std::array<int16_t, CorrSize>, 2> corr_history_{};            // pawn structure
     std::array<std::array<int16_t, CorrSize>, 2> non_pawn_corr_history_{};   // white pieces
     std::array<std::array<int16_t, CorrSize>, 2> major_corr_history_{};      // black pieces
+    std::array<std::array<std::array<int16_t, 64>, 14>, 2> cont_corr_history_{}; // previous move (piece, to)
     static size_t corr_index(uint64_t a, uint64_t b, uint64_t salt) noexcept;
+    static void update_one_correction(int16_t& e, int diff, int depth) noexcept;
     void update_correction(size_t side, size_t pawn_idx, size_t white_idx, size_t black_idx, int diff, int depth) noexcept;
     std::array<int, 256> eval_stack_{};
     std::array<Move, 256> move_stack_{};
@@ -149,6 +151,7 @@ public:
         corr_history_.fill({});
         non_pawn_corr_history_.fill({});
         major_corr_history_.fill({});
+        for (auto& side : cont_corr_history_) for (auto& row : side) row.fill(0);
         eval_stack_.fill(-ScoreInfinity);
         move_stack_.fill(Move{});
         piece_stack_.fill(Piece::None);

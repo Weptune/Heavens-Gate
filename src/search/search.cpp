@@ -104,6 +104,12 @@ size_t SearchEngine::corr_index(uint64_t a, uint64_t b, uint64_t salt) noexcept 
     return static_cast<size_t>(corr_mix(a ^ corr_mix(b ^ salt)) & (CorrSize - 1));
 }
 
+void SearchEngine::update_one_correction(int16_t& e, int diff, int depth) noexcept {
+    const int bonus = std::clamp(diff * depth / 8, -CorrLimit / 4, CorrLimit / 4);
+    const int v = e + bonus - e * std::abs(bonus) / CorrLimit;
+    e = static_cast<int16_t>(std::clamp(v, -CorrLimit, CorrLimit));
+}
+
 void SearchEngine::update_correction(size_t side, size_t pawn_idx, size_t white_idx, size_t black_idx, int diff, int depth) noexcept {
     const int bonus = std::clamp(diff * depth / 8, -CorrLimit / 4, CorrLimit / 4);
     auto apply = [bonus](int16_t& e) {
@@ -488,12 +494,16 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
     const size_t major_hash = corr_index(board.pieces(Piece::BlackKnight) | board.pieces(Piece::BlackBishop) | board.pieces(Piece::BlackKing),
                                          board.pieces(Piece::BlackRook) | board.pieces(Piece::BlackQueen), 0x9E3779B97F4A7C15ULL);
     bool static_eval_valid = false;
+    int16_t* cont_corr = (static_cast<bool>(prev_move) && prev_piece != Piece::None && static_cast<size_t>(prev_piece) < 14)
+        ? &cont_corr_history_[c_idx][static_cast<size_t>(prev_piece)][static_cast<size_t>(prev_move.to())] : nullptr;
 
     if (!in_chk && std::abs(beta) < ScoreMate - 1000) {
         raw_static_eval = Evaluator::evaluate_fast(board, alpha, beta);
-        const int total_corr = (3 * corr_history_[c_idx][pawn_hash]
-                              + 2 * non_pawn_corr_history_[c_idx][non_pawn_hash]
-                              + 2 * major_corr_history_[c_idx][major_hash]) / 48;
+        int total_corr = (3 * corr_history_[c_idx][pawn_hash]
+                        + 2 * non_pawn_corr_history_[c_idx][non_pawn_hash]
+                        + 2 * major_corr_history_[c_idx][major_hash]);
+        if (cont_corr) total_corr += 2 * *cont_corr;
+        total_corr /= 48;
         static_eval = std::clamp(raw_static_eval + total_corr, -ScoreMate + 1001, ScoreMate - 1001);
         static_eval_valid = true;
 
@@ -881,6 +891,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
             if (static_eval_valid && !excluded_move && !m.is_capture() && !m.is_promotion()
                 && score > static_eval && std::abs(score) < ScoreMate - 1000) {
                 update_correction(c_idx, pawn_hash, non_pawn_hash, major_hash, score - static_eval, depth);
+                if (cont_corr) update_one_correction(*cont_corr, score - static_eval, depth);
             }
             if (child_node) {
                 child_node->is_pruned = true;
@@ -900,6 +911,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         && !(best_move.is_capture() && best_score > orig_alpha)
         && (best_score > orig_alpha || best_score < static_eval)) {
         update_correction(c_idx, pawn_hash, non_pawn_hash, major_hash, best_score - static_eval, depth);
+        if (cont_corr) update_one_correction(*cont_corr, best_score - static_eval, depth);
     }
 
     if (use_tt && !time_stop_flag_ && !excluded_move) {
