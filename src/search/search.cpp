@@ -734,7 +734,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         } else {
             int reduction = 0;
             // History-Based Late Move Reductions (LMR) for quiet moves & bad captures
-            if (g_search_params.enable_lmr && ((i >= 3 && depth >= 3 && is_quiet && !in_chk) || is_bad_capture)) {
+            if (g_search_params.enable_lmr && ((i >= (is_non_pv ? 1u : 2u) && depth >= 3 && is_quiet && !in_chk) || is_bad_capture)) {
                 reduction = lmr_table[std::min(depth, 63)][std::min(i + 1, static_cast<size_t>(63))];
                 if (is_quiet) {
                     // Smooth continuous history reduction scaling
