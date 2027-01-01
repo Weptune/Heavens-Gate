@@ -256,6 +256,7 @@ int main(int argc, char** argv) {
     build_params();
     std::vector<std::string> data; std::string out_dir = ".", parity_path;
     int epochs = 3000, threads = 1; double lr = 0.5, val_frac = 0.05; size_t limit = 0;
+    double laplace = 0.0, prox = 0.0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--parity" && i + 1 < argc) parity_path = argv[++i];
@@ -266,6 +267,8 @@ int main(int argc, char** argv) {
         else if (a == "--limit" && i + 1 < argc) limit = std::stoul(argv[++i]);
         else if (a == "--val" && i + 1 < argc) val_frac = std::stod(argv[++i]);
         else if (a == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
+        else if (a == "--laplace" && i + 1 < argc) laplace = std::stod(argv[++i]);
+        else if (a == "--prox" && i + 1 < argc) prox = std::stod(argv[++i]);
         else if (a == "--only" && i + 1 < argc) {
             // Tune only parameters whose names start with one of the comma-separated prefixes.
             std::vector<std::string> prefixes; std::stringstream ss(argv[++i]); std::string item;
@@ -312,6 +315,38 @@ int main(int argc, char** argv) {
 
     std::vector<double> w(params.size());
     for (size_t i = 0; i < params.size(); ++i) w[i] = params[i].value;
+    const std::vector<double> w0 = w;
+
+    // Spectral smoothing: each piece-square table is a signal on the king-move
+    // graph of the board and each count-indexed table a signal on a path graph.
+    // The penalty laplace * sum_t x_t' L x_t (the Dirichlet energy) damps the
+    // high graph frequencies that a finite sample fits as noise.
+    std::vector<std::pair<size_t, size_t>> edges;
+    for (int t = 0; t < 6; ++t)
+        for (int e = 0; e < 2; ++e)
+            for (int sq = 0; sq < 64; ++sq) {
+                const int r = sq / 8, f = sq % 8;
+                if (t == 0 && (r == 0 || r == 7)) continue;
+                for (int dr = 0; dr <= 1; ++dr)
+                    for (int df = -1; df <= 1; ++df) {
+                        if (dr == 0 && df <= 0) continue;
+                        const int r2 = r + dr, f2 = f + df;
+                        if (r2 > 7 || f2 < 0 || f2 > 7) continue;
+                        if (t == 0 && r2 == 7) continue;
+                        edges.push_back({pst_idx[t][sq][e], pst_idx[t][r2 * 8 + f2][e]});
+                    }
+            }
+    for (size_t j = 0; j + 1 < params.size(); ++j) {
+        const auto& a = params[j].name; const auto& b = params[j + 1].name;
+        const auto ka = a.find('['), kb = b.find('[');
+        if (ka == std::string::npos || kb == std::string::npos || a.rfind("pst_", 0) == 0) continue;
+        if (a.substr(0, ka) == b.substr(0, kb)) edges.push_back({j, j + 1});
+    }
+    auto dirichlet = [&](const std::vector<double>& wv) {
+        double e = 0; for (auto [a, b] : edges) e += (wv[a] - wv[b]) * (wv[a] - wv[b]); return e;
+    };
+    if (laplace > 0) std::cout << "[HCE] Laplacian smoothing " << laplace << " over " << edges.size() << " graph edges, start energy " << dirichlet(w) << "\n";
+
     auto loss = [&](const std::vector<double>& wv, double K, bool val) {
         double total = 0; size_t n = 0;
         #pragma omp parallel for reduction(+:total, n) schedule(static)
@@ -363,9 +398,14 @@ int main(int argc, char** argv) {
             for (size_t j = 0; j < w.size(); ++j) grad[j] += local[j];
         }
         size_t n_train = 0; for (auto x : is_val) n_train += !x;
+        for (size_t j = 0; j < w.size(); ++j) grad[j] /= double(n_train);
+        if (laplace > 0)
+            for (auto [a, b] : edges) { const double d = 2 * laplace * (w[a] - w[b]); grad[a] += d; grad[b] -= d; }
+        if (prox > 0)
+            for (size_t j = 0; j < w.size(); ++j) grad[j] += 2 * prox * (w[j] - w0[j]);
         for (size_t j = 0; j < w.size(); ++j) {
             if (params[j].fixed) continue;
-            const double g = grad[j] / double(n_train);
+            const double g = grad[j];
             m[j] = b1 * m[j] + (1 - b1) * g; v[j] = b2 * v[j] + (1 - b2) * g * g;
             const double mh = m[j] / (1 - std::pow(b1, epoch)), vh = v[j] / (1 - std::pow(b2, epoch));
             w[j] -= lr * mh / (std::sqrt(vh) + 1e-8);
@@ -373,7 +413,9 @@ int main(int argc, char** argv) {
         if (epoch % 100 == 0 || epoch == epochs) {
             const double tr = loss(w, K, false), va = loss(w, K, true);
             if (va < best_val) { best_val = va; best_w = w; best_epoch = epoch; }
-            std::cout << "[HCE] epoch " << epoch << "  train " << tr << "  val " << va << (best_epoch == epoch ? "  *" : "") << "\n" << std::flush;
+            std::cout << "[HCE] epoch " << epoch << "  train " << tr << "  val " << va << (best_epoch == epoch ? "  *" : "");
+            if (laplace > 0) std::cout << "  energy " << dirichlet(w);
+            std::cout << "\n" << std::flush;
         }
     }
     std::ostringstream prov;
