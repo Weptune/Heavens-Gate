@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 #include "../core/types.hpp"
 #include "eval_features.hpp"
@@ -33,6 +34,8 @@ public:
     static int eg_scale(const Board& board, int eg_white);
 
     static void set_mode(EvalMode mode) { current_mode_ = mode; }
+    // Data collection: write one in every `rate` fully evaluated positions as a FEN.
+    static void set_dump(const std::string& path, unsigned rate);
     static EvalMode mode() { return current_mode_; }
 
 private:

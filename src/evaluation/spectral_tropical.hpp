@@ -42,6 +42,10 @@ struct PlanWeights {
 };
 
 extern PlanWeights g_plans;
+// Feature box [lo, hi] seen in training; features are clamped to it before the plans
+// are evaluated, so the max-plus polynomial never extrapolates past its data.
+extern float g_clamp_lo[D], g_clamp_hi[D];
+extern bool g_clamp;
 extern bool g_enabled;            // plan layer on (set when weights are loaded)
 extern bool g_drop_king_safety;   // the plan layer replaces the classical king-safety terms
 extern int g_scale;               // plan term scale in percent (UCI STScale)
@@ -59,7 +63,8 @@ float plan_value_arg(const float* psi, int region, int phase, int& arg);
 // White-relative plan term P_white - P_black.
 int plan_term_white(const Board& board);
 
-// Weights file: first line "drop_king_safety 0|1", then KB*M*2*(D+1) floats.
+// Weights file: "drop_king_safety 0|1", optionally "clamp" and 2*D floats (lo then hi),
+// then KB*M*2*(D+1) floats.
 bool load_weights(const std::string& path);
 bool save_weights(const std::string& path);
 // Rebuilds the plan-major runtime copy of g_plans (called by load_weights).

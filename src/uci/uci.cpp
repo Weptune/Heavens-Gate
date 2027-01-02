@@ -175,6 +175,7 @@ void UCI::loop(const std::string& first_line) {
             std::cout << "option name EvalMode type combo default HCE var HCE var Spectral\n";
             std::cout << "option name STWeights type string default <empty>\n";
             std::cout << "option name STScale type spin default 100 min 0 max 300\n";
+            std::cout << "option name EvalDump type string default <empty>\n";
             std::cout << "uciok" << std::endl;
         } else if (cmd == "isready") {
             Evaluator::set_mode(uci_eval_mode);
@@ -192,7 +193,9 @@ void UCI::loop(const std::string& first_line) {
             ss >> token; // value
             std::getline(ss >> std::ws, val); // Rest of line: paths may contain spaces.
             while (!val.empty() && (val.back() == '\r' || val.back() == ' ')) val.pop_back();
-            if (name == "STScale" && !val.empty()) {
+            if (name == "EvalDump") {
+                Evaluator::set_dump(val, 1500);
+            } else if (name == "STScale" && !val.empty()) {
                 st::g_scale = std::stoi(val);
             } else if (name == "STWeights") {
                 const bool ok = st::load_weights(val);

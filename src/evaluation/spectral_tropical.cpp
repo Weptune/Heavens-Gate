@@ -14,6 +14,8 @@
 namespace heavensgate::st {
 
 PlanWeights g_plans{};
+float g_clamp_lo[D], g_clamp_hi[D];
+bool g_clamp = false;
 bool g_enabled = false;
 bool g_drop_king_safety = false;
 int g_scale = 100;
@@ -340,6 +342,11 @@ int plan_term_white(const Board& board) {
     float pw[D], pb[D];
     plan_features(board, Color::White, pw);
     plan_features(board, Color::Black, pb);
+    if (g_clamp)
+        for (int d = 0; d < D; ++d) {
+            pw[d] = std::clamp(pw[d], g_clamp_lo[d], g_clamp_hi[d]);
+            pb[d] = std::clamp(pb[d], g_clamp_lo[d], g_clamp_hi[d]);
+        }
     const int phase = std::min(24, board.game_phase());
     const float v = plan_value(pw, king_region(board, Color::White), phase) - plan_value(pb, king_region(board, Color::Black), phase);
     return static_cast<int>(std::lround(v * static_cast<float>(g_scale) / 100.0f));
@@ -353,11 +360,29 @@ bool load_weights(const std::string& path) {
     in >> key >> drop;
     if (key != "drop_king_safety") return false;
     PlanWeights w{};
+    std::string tok;
+    if (!(in >> tok)) return false;
+    bool clamp = false;
+    float lo[D], hi[D];
+    bool have_first = false;
+    float first = 0.0f;
+    if (tok == "clamp") {
+        clamp = true;
+        for (float& x : lo) if (!(in >> x)) return false;
+        for (float& x : hi) if (!(in >> x)) return false;
+    } else {
+        first = std::stof(tok);
+        have_first = true;
+    }
     for (auto& reg : w.w)
         for (auto& plan : reg)
             for (auto& ph : plan)
-                for (float& x : ph)
+                for (float& x : ph) {
+                    if (have_first) { x = first; have_first = false; continue; }
                     if (!(in >> x)) return false;
+                }
+    g_clamp = clamp;
+    for (int d = 0; d < D; ++d) { g_clamp_lo[d] = lo[d]; g_clamp_hi[d] = hi[d]; }
     g_plans = w;
     rebuild_runtime();
     g_drop_king_safety = drop != 0;
@@ -369,6 +394,12 @@ bool save_weights(const std::string& path) {
     std::ofstream out(path);
     if (!out) return false;
     out << "drop_king_safety " << (g_drop_king_safety ? 1 : 0) << "\n";
+    if (g_clamp) {
+        out << "clamp";
+        for (float x : g_clamp_lo) out << ' ' << x;
+        for (float x : g_clamp_hi) out << ' ' << x;
+        out << "\n";
+    }
     for (auto& reg : g_plans.w)
         for (auto& plan : reg)
             for (auto& ph : plan) {

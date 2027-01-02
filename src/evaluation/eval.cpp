@@ -6,10 +6,40 @@
 #include "tropical_eval.hpp"
 #include "spectral_tropical.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <string>
+#include <unistd.h>
 
 namespace heavensgate {
 
 EvalMode Evaluator::current_mode_ = EvalMode::MasterPositional;
+
+static std::FILE* s_dump = nullptr;
+static unsigned s_dump_rate = 0, s_dump_count = 0;
+
+void Evaluator::set_dump(const std::string& path, unsigned rate) {
+    if (s_dump) { std::fclose(s_dump); s_dump = nullptr; }
+    s_dump_rate = rate;
+    if (!path.empty() && rate) s_dump = std::fopen((path + "." + std::to_string(::getpid())).c_str(), "w");
+}
+
+static void dump_fen(const Board& b) {
+    static const char* pc = "PNBRQKpnbrqk";
+    char buf[96]; int n = 0;
+    for (int r = 7; r >= 0; --r) {
+        int empty = 0;
+        for (int f = 0; f < 8; ++f) {
+            const Piece p = b.piece_at(static_cast<Square>(r * 8 + f));
+            if (p == Piece::None) { ++empty; continue; }
+            if (empty) { buf[n++] = char('0' + empty); empty = 0; }
+            buf[n++] = pc[static_cast<int>(piece_type_of(p)) + (color_of(p) == Color::White ? 0 : 6)];
+        }
+        if (empty) buf[n++] = char('0' + empty);
+        if (r) buf[n++] = '/';
+    }
+    buf[n] = 0;
+    std::fprintf(s_dump, "%s %c - - 0 1\n", buf, b.side_to_move() == Color::White ? 'w' : 'b');
+}
 
 void Evaluator::init() {
     PST::init();
@@ -135,6 +165,7 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     // endgame scale applied to the EG part. In spectral-tropical mode the plan layer
     // (tropical quotient of the two sides' plan polynomials) is added, and may take
     // over the king-safety terms.
+    if (s_dump && ++s_dump_count >= s_dump_rate) { s_dump_count = 0; dump_fen(board); }
     const bool spectral = current_mode_ == EvalMode::SpectralTropical && st::g_enabled;
     const bool ks = !(spectral && st::g_drop_king_safety);
     const ScorePair w = side_totals(board, Color::White, ks), b = side_totals(board, Color::Black, ks);
