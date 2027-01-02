@@ -11,7 +11,7 @@ struct SearchParams {
     int see_bad_capture_slope = 102;
     int see_quiet_slope = 15;
     int nmp_eval_margin = 184;
-    int singular_margin = 2;
+    int singular_margin = 3;
     int aspiration_window_delta = 19;
     bool enable_nmp = true; // Diagnostic ablation; production default is unchanged.
     bool enable_lmr = true;
@@ -26,7 +26,7 @@ struct SearchParams {
         see_bad_capture_slope = 102;
         see_quiet_slope = 15;
         nmp_eval_margin = 184;
-        singular_margin = 2;
+        singular_margin = 3;
         aspiration_window_delta = 19;
         enable_nmp = true;
         enable_lmr = true;
