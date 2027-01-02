@@ -109,7 +109,8 @@ int Evaluator::eg_scale(const Board& board, int eg_white) {
     constexpr Bitboard Dark = 0xAA55AA55AA55AA55ULL;
     if (popcount(wb) == 1 && popcount(bb) == 1 && (!(wb & Dark)) != (!(bb & Dark)))
         return (npm(Color::White) == 3 && npm(Color::Black) == 3) ? 32 : 48;
-    return 64;
+    // Fewer pawns for the stronger side, fewer ways to win.
+    return std::min(64, 36 + 7 * count(strong, PieceType::Pawn));
 }
 
 int Evaluator::evaluate(const Board& board) {
