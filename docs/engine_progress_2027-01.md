@@ -36,8 +36,9 @@ Net result, `dev` against `main`, each built with its own default flags
 | 6+0.06 | 160 | **+107.5** | [+72.5, +144.8] (SPRT passed) |
 | 10+0.1 (VM; `main` built with `-march=x86-64-v3` too) | 184 | **+111** | [+79, +146] |
 | 20+0.2 | 100 | **+147** | [+103, +196] (SPRT passed) |
+| 60+0.6 | 80 | **+122** | [+80, +168] |
 
-The gain grows with the time control.
+The gain holds, and is larger, at longer time controls. No time forfeits in any of these matches.
 
 The old correction history could move the static eval by at most 12 cp (entries
 clamped to 1024 and divided by 256). Its rework alone measured +6 over 660 games;
