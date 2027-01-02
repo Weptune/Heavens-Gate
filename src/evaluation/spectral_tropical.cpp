@@ -21,7 +21,7 @@ int g_scale = 100;
 namespace {
 
 using Heat = std::array<std::array<float, 64>, 64>;
-Heat s_king_heat{}, s_knight_heat{};
+Heat s_king_heat{}, s_knight_heat{}, s_king_heat2{}, s_knight_heat2{};
 
 // exp(-tau L) of a 64-node graph by scaling and squaring: (I - tau/2^s L)^(2^s).
 void heat_kernel(const int (*moves)[2], int n_moves, double tau, Heat& out) {
@@ -81,7 +81,60 @@ void init() {
     static const int knight_moves[8][2] = {{1, 2}, {2, 1}, {-1, 2}, {-2, 1}, {1, -2}, {2, -1}, {-1, -2}, {-2, -1}};
     heat_kernel(king_moves, 8, 0.7, s_king_heat);
     heat_kernel(knight_moves, 8, 0.5, s_knight_heat);
+    heat_kernel(king_moves, 8, 2.0, s_king_heat2);
+    heat_kernel(knight_moves, 8, 1.2, s_knight_heat2);
 }
+
+namespace {
+// Algebraic connectivity (second smallest Laplacian eigenvalue) of a side's pawn
+// support graph: pawns are vertices, joined when on adjacent files at most one
+// rank apart. Cyclic Jacobi on the (at most 8x8) Laplacian, cached by pawn set.
+float pawn_fiedler_uncached(Bitboard pawns) {
+    int sq[8], n = 0;
+    for (Bitboard b = pawns; b && n < 8;) sq[n++] = static_cast<int>(pop_lsb(b));
+    if (n < 2) return 0.0f;
+    double a[8][8] = {};
+    for (int i = 0; i < n; ++i)
+        for (int j = i + 1; j < n; ++j) {
+            const int df = std::abs(sq[i] % 8 - sq[j] % 8), dr = std::abs(sq[i] / 8 - sq[j] / 8);
+            if (df == 1 && dr <= 1) { a[i][j] = a[j][i] = -1.0; a[i][i] += 1.0; a[j][j] += 1.0; }
+        }
+    for (int sweep = 0; sweep < 12; ++sweep) {
+        double off = 0;
+        for (int p = 0; p < n; ++p) for (int q = p + 1; q < n; ++q) off += a[p][q] * a[p][q];
+        if (off < 1e-12) break;
+        for (int p = 0; p < n; ++p)
+            for (int q = p + 1; q < n; ++q) {
+                if (std::abs(a[p][q]) < 1e-14) continue;
+                const double theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                const double t = (theta >= 0 ? 1.0 : -1.0) / (std::abs(theta) + std::sqrt(theta * theta + 1.0));
+                const double c = 1.0 / std::sqrt(t * t + 1.0), s = t * c;
+                for (int k = 0; k < n; ++k) {
+                    const double akp = a[k][p], akq = a[k][q];
+                    a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq;
+                }
+                for (int k = 0; k < n; ++k) {
+                    const double apk = a[p][k], aqk = a[q][k];
+                    a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk;
+                }
+            }
+    }
+    double ev[8];
+    for (int i = 0; i < n; ++i) ev[i] = a[i][i];
+    std::sort(ev, ev + n);
+    return static_cast<float>(std::max(0.0, ev[1]));
+}
+
+float pawn_fiedler(Bitboard pawns) {
+    struct Entry { Bitboard key; float value; };
+    thread_local Entry cache[8192];
+    const size_t idx = static_cast<size_t>((pawns * 0x9E3779B97F4A7C15ULL) >> 51);
+    if (cache[idx].key == pawns && pawns) return cache[idx].value;
+    const float v = pawn_fiedler_uncached(pawns);
+    cache[idx] = {pawns, v};
+    return v;
+}
+} // namespace
 
 int king_region(const Board& board, Color c) {
     const Color o = ~c;
@@ -135,10 +188,12 @@ void plan_features(const Board& board, Color c, float* psi) {
             mob += popcount(a & mob_mask);
             if (a & zone) { units += kUnits[t]; ++attackers; }
             psi[t - 1] += 8.0f * (t == 1 ? NH[static_cast<size_t>(s)][e] : KH[static_cast<size_t>(s)][e]);
+            const float wide = 8.0f * (t == 1 ? s_knight_heat2[static_cast<size_t>(s)][e] : s_king_heat2[static_cast<size_t>(s)][e]);
+            psi[t == 1 ? 28 : t == 4 ? 29 : 30] += wide;
         }
     }
     psi[20] = static_cast<float>(mob) / 4.0f;
-    if (ek == Square::None) { psi[0] = psi[1] = psi[2] = psi[3] = 0.0f; }
+    if (ek == Square::None) { psi[0] = psi[1] = psi[2] = psi[3] = psi[28] = psi[29] = psi[30] = 0.0f; }
 
     if (ek != Square::None) {
         psi[4] = static_cast<float>(popcount(zone & my_all));
@@ -157,7 +212,12 @@ void plan_features(const Board& board, Color c, float* psi) {
 
         const size_t oi = o == Color::White ? 0 : 1;
         psi[12] = static_cast<float>(std::max(0, 3 - popcount(op_pawns & EvalFeatures::KingShieldMask[oi][e])));
-        for (Bitboard b = my_pawns; b;) psi[13] += 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
+        for (Bitboard b = my_pawns; b;) {
+            const size_t p = static_cast<size_t>(pop_lsb(b));
+            psi[13] += 8.0f * KH[p][e];
+            psi[31] += 8.0f * s_king_heat2[p][e];
+        }
+        for (Bitboard b = op_pawns; b;) psi[33] -= 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
 
         const int kf = static_cast<int>(file_of(ek));
         const Bitboard majors = board.pieces(make_piece(c, PieceType::Rook)) | board.pieces(make_piece(c, PieceType::Queen));
@@ -227,6 +287,7 @@ void plan_features(const Board& board, Color c, float* psi) {
     psi[25] = npm(c) / 10.0f;
     psi[26] = npm(o) / 10.0f;
     psi[27] = static_cast<float>(popcount(my_pawns)) / 4.0f;
+    psi[32] = pawn_fiedler(my_pawns);
 }
 
 namespace {

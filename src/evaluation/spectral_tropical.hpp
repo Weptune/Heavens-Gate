@@ -11,7 +11,9 @@
 //     zone squares with no defending edge, and safe checking edges,
 //   * Laplacian degrees (safe mobility) and threat energies on the attack graph,
 //   * passed-pawn potentials and king-race distances on the king graph,
-//   * pawn-graph connectivity (number of components of the pawn file graph).
+//   * pawn-graph spectra: components of the file graph, and the algebraic
+//     connectivity (Fiedler value) of the pawn support graph,
+//   * the same heat kernels at a second, wider diffusion time.
 //
 // The side's value is a tropical polynomial over those features, one per enemy-king
 // region k:
@@ -30,8 +32,8 @@ class Board;
 
 namespace st {
 
-constexpr int D  = 28;  // plan features per side
-constexpr int M  = 6;   // plans (tropical monomials) per king region
+constexpr int D  = 34;  // plan features per side
+constexpr int M  = 8;   // plans (tropical monomials) per king region
 constexpr int KB = 16;  // enemy king regions x (side has a queen) x (side is to move)
 
 struct PlanWeights {
