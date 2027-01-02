@@ -66,6 +66,8 @@ int plan_term_white(const Board& board);
 // Weights file: "drop_king_safety 0|1", optionally "clamp" and 2*D floats (lo then hi),
 // then KB*M*2*(D+1) floats.
 bool load_weights(const std::string& path);
+// Restores the plan layer compiled into the engine (st_weights.inc).
+bool load_defaults();
 bool save_weights(const std::string& path);
 // Rebuilds the plan-major runtime copy of g_plans (called by load_weights).
 void rebuild_runtime();

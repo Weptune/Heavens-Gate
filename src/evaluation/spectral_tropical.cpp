@@ -1,5 +1,6 @@
 #include "spectral_tropical.hpp"
 #include "eval_features.hpp"
+#include "st_weights.inc"
 #include "../board/board.hpp"
 #include "../core/bitwise.hpp"
 #include "../movegen/attack_masks.hpp"
@@ -85,6 +86,25 @@ void init() {
     heat_kernel(knight_moves, 8, 0.5, s_knight_heat);
     heat_kernel(king_moves, 8, 2.0, s_king_heat2);
     heat_kernel(knight_moves, 8, 1.2, s_knight_heat2);
+    load_defaults();
+}
+
+bool load_defaults() {
+    constexpr size_t nw = sizeof(PlanWeights) / sizeof(float);
+    constexpr size_t n = sizeof(kDefaultWeights) / sizeof(float);
+    if (n != nw + (kDefaultHasClamp ? 2 * D : 0)) return false;  // embedded table does not match D, M, KB
+    size_t i = 0;
+    if (kDefaultHasClamp) {
+        for (int d = 0; d < D; ++d) g_clamp_lo[d] = kDefaultWeights[i++];
+        for (int d = 0; d < D; ++d) g_clamp_hi[d] = kDefaultWeights[i++];
+    }
+    g_clamp = kDefaultHasClamp;
+    float* w = &g_plans.w[0][0][0][0];
+    for (size_t k = 0; k < nw; ++k) w[k] = kDefaultWeights[i++];
+    rebuild_runtime();
+    g_drop_king_safety = kDefaultDropKingSafety;
+    g_enabled = true;
+    return true;
 }
 
 namespace {
