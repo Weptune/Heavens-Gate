@@ -576,7 +576,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
 
     // 3.5 ProbCut (Probability-Based Cutoffs)
     if (is_non_pv && depth >= 5 && !in_chk && !excluded_move && std::abs(beta) < ScoreMate - 1000 && board.has_non_pawn_material(us)) {
-        int prob_beta = beta + 200;
+        int prob_beta = beta + 150;
         int prob_depth = depth - 4;
         MoveList tactical_moves;
         MoveGenerator::generate_capture_moves(board, tactical_moves);
