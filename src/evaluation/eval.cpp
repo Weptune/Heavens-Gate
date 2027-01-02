@@ -141,7 +141,7 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
 
     // Lazy cutoff: when material + PST alone is far outside the window, skip the
     // positional terms. Margin in tuned eval units (a pawn is ~130-170 here).
-    constexpr int LAZY_MARGIN = 320;
+    constexpr int LAZY_MARGIN = 250;
     const int base_mg = board.mg_material(Color::White) + board.mg_pst(Color::White) - board.mg_material(Color::Black) - board.mg_pst(Color::Black);
     const int base_eg = board.eg_material(Color::White) + board.eg_pst(Color::White) - board.eg_material(Color::Black) - board.eg_pst(Color::Black);
     const int base_white = (base_mg * phase + base_eg * (24 - phase)) / 24;
