@@ -534,7 +534,7 @@ int SearchEngine::negamax_alphabeta(Board& board, int depth, int ply, int alpha,
         static_eval >= beta - 20 * depth && board.has_non_pawn_material(us) &&
         (!g_search_params.enable_nmp_guards || guarded_null_move_allowed(is_non_pv, static_eval, beta, previous_was_null))) {
         int nmp_margin = std::max(1, g_search_params.nmp_eval_margin);
-        int R = 3 + depth / 4 + std::min(3, (eval - beta) / nmp_margin);
+        int R = 4 + depth / 4 + std::min(3, (eval - beta) / nmp_margin);
         if (!improving) {
             R += 1;
         }
