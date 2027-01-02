@@ -72,6 +72,11 @@ inline int cheb(Square a, Square b) {
 
 constexpr float kValue[6] = {1.0f, 3.2f, 3.3f, 5.0f, 9.0f, 0.0f};
 
+inline Bitboard opp_npm_bb(const Board& b, Color c) {
+    return b.pieces(make_piece(c, PieceType::Knight)) | b.pieces(make_piece(c, PieceType::Bishop))
+         | b.pieces(make_piece(c, PieceType::Rook)) | b.pieces(make_piece(c, PieceType::Queen));
+}
+
 } // namespace
 
 const Heat& king_heat() { return s_king_heat; }
@@ -312,6 +317,44 @@ void plan_features(const Board& board, Color c, float* psi) {
     psi[26] = npm(o) / 10.0f;
     psi[27] = static_cast<float>(popcount(my_pawns)) / 4.0f;
     psi[32] = pawn_fiedler(my_pawns);
+
+    // King activity: our king's wide-scale heat at every pawn on the board.
+    if (mk != Square::None)
+        for (Bitboard b = my_pawns | op_pawns; b;) psi[34] += 8.0f * s_king_heat2[static_cast<size_t>(mk)][static_cast<size_t>(pop_lsb(b))];
+
+    // Unstoppable passers in pawn endings (rule of the square on the king graph).
+    const bool op_pawn_ending = !(opp_npm_bb(board, o));
+    if (op_pawn_ending && ek != Square::None) {
+        const bool o_to_move = board.side_to_move() == o;
+        for (Bitboard b = my_pawns; b;) {
+            const Square s = pop_lsb(b);
+            if (EvalFeatures::PassedPawnMask[ci][static_cast<size_t>(s)] & op_pawns) continue;
+            const int r = static_cast<int>(rank_of(s)), f = static_cast<int>(file_of(s));
+            const int rr = c == Color::White ? r : 7 - r;
+            const Square promo = static_cast<Square>(c == Color::White ? 56 + f : f);
+            Bitboard path = file_bb(static_cast<File>(f));
+            path &= c == Color::White ? ~((2ULL << static_cast<int>(s)) - 1) : ((1ULL << static_cast<int>(s)) - 1);
+            if (path & occ) continue;
+            const int dp = (7 - rr) - (rr == 1 ? 1 : 0);
+            if (cheb(ek, promo) - (o_to_move ? 1 : 0) > dp) psi[35] += static_cast<float>(rr);
+        }
+    }
+
+    // Pins and discovered-check potential on the lines through the enemy king.
+    if (ek != Square::None) {
+        const Bitboard diag = board.pieces(make_piece(c, PieceType::Bishop)) | board.pieces(make_piece(c, PieceType::Queen));
+        const Bitboard orth = board.pieces(make_piece(c, PieceType::Rook)) | board.pieces(make_piece(c, PieceType::Queen));
+        Bitboard snipers = (AttackMasks::bishop_attacks(ek, EmptyBB) & diag) | (AttackMasks::rook_attacks(ek, EmptyBB) & orth);
+        while (snipers) {
+            const Square s = pop_lsb(snipers);
+            const Bitboard between = AttackMasks::between(s, ek) & occ;
+            if (!between || (between & (between - 1))) continue;
+            const Square bsq = lsb(between);
+            const Piece bp = board.piece_at(bsq);
+            if (color_of(bp) == o) psi[36] += kValue[static_cast<int>(piece_type_of(bp))];
+            else psi[37] += 1.0f;
+        }
+    }
 }
 
 namespace {

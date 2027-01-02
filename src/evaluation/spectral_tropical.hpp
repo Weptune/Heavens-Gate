@@ -32,8 +32,8 @@ class Board;
 
 namespace st {
 
-constexpr int D  = 41;  // plan features per side (34 graph features + 7 classical group scores)
-constexpr int DG = 34;  // first classical group slot
+constexpr int D  = 45;  // plan features per side (38 graph features + 7 classical group scores)
+constexpr int DG = 38;  // first classical group slot
 constexpr int M  = 8;   // plans (tropical monomials) per king region
 constexpr int KB = 16;  // enemy king regions x (side has a queen) x (side is to move)
 
