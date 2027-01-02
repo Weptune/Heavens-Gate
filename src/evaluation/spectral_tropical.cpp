@@ -95,7 +95,7 @@ void plan_features(const Board& board, Color c, float* psi) {
     for (int i = 0; i < D; ++i) psi[i] = 0.0f;
     const Color o = ~c;
     const Bitboard occ = board.occupied();
-    const Bitboard own = board.pieces(c), opp = board.pieces(o);
+    const Bitboard own = board.pieces(c);
     const Bitboard my_pawns = board.pieces(make_piece(c, PieceType::Pawn));
     const Bitboard op_pawns = board.pieces(make_piece(o, PieceType::Pawn));
     const Square ek = board.king_square(o), mk = board.king_square(c);
