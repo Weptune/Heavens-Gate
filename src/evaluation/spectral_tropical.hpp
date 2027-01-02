@@ -32,7 +32,7 @@ namespace st {
 
 constexpr int D  = 28;  // plan features per side
 constexpr int M  = 6;   // plans (tropical monomials) per king region
-constexpr int KB = 4;   // enemy king regions
+constexpr int KB = 16;  // enemy king regions x (side has a queen) x (side is to move)
 
 struct PlanWeights {
     // [region][plan][0 = mg, 1 = eg][feature, last = bias], in centipawns per unit.
@@ -46,7 +46,8 @@ extern bool g_drop_king_safety;   // the plan layer replaces the classical king-
 void init();
 // Features of side c's plans. psi must hold D floats.
 void plan_features(const Board& board, Color c, float* psi);
-// Region of the enemy king as seen by c (0 kingside, 1 queenside, 2 centre, 3 advanced).
+// Region of the enemy king as seen by c (0 kingside, 1 queenside, 2 centre, 3 advanced),
+// plus 4 when c has a queen, plus 8 when c is the side to move.
 int king_region(const Board& board, Color c);
 // max_j over the tapered plan values, in centipawns.
 float plan_value(const float* psi, int region, int phase);
@@ -58,6 +59,8 @@ int plan_term_white(const Board& board);
 // Weights file: first line "drop_king_safety 0|1", then KB*M*2*(D+1) floats.
 bool load_weights(const std::string& path);
 bool save_weights(const std::string& path);
+// Rebuilds the plan-major runtime copy of g_plans (called by load_weights).
+void rebuild_runtime();
 
 // Heat kernels (row-stochastic, symmetric), exposed for the tools and the tests.
 const std::array<std::array<float, 64>, 64>& king_heat();

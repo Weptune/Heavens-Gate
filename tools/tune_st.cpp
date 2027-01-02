@@ -26,6 +26,7 @@
 #include <fstream>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 #if defined(_OPENMP)
@@ -37,10 +38,14 @@ using st::D; using st::M; using st::KB;
 
 namespace {
 
+constexpr int NG = 9;  // classical term groups
+const char* kGroup[NG] = {"matpst", "pawns", "passed", "ks", "activity", "threats", "mobility", "imbalance", "passx"};
 struct Rec {
     float y, base_full, base_noks;
+    float g_mg[NG], g_eg[NG];  // white - black, per group
     float psi_w[D], psi_b[D];
-    uint8_t phase, reg_w, reg_b, pad;
+    uint8_t phase, reg_w, reg_b, scale;
+    int8_t stm, pad[3];
 };
 
 // White-relative unrounded evaluation of the classical terms, with or without king safety.
@@ -75,13 +80,25 @@ int extract(const std::string& out, const std::vector<std::string>& data) {
         const auto bar = lines[i].find('|');
         Board b; b.load_fen(lines[i].substr(0, bar));
         if (MoveGenerator::in_check(b, b.side_to_move())) continue;
-        Rec& r = recs[i];
+        Rec& r = recs[i]; r = Rec{};
         r.y = std::stof(lines[i].substr(bar + 1));
         r.base_full = static_cast<float>(base_eval(b, true));
         r.base_noks = static_cast<float>(base_eval(b, false));
         st::plan_features(b, Color::White, r.psi_w);
         st::plan_features(b, Color::Black, r.psi_b);
         r.phase = static_cast<uint8_t>(std::min(24, b.game_phase()));
+        r.stm = b.side_to_move() == Color::White ? 1 : -1;
+        int eg_total = 0;
+        for (int side = 0; side < 2; ++side) {
+            const Color c = side ? Color::Black : Color::White; const float sg = side ? -1.0f : 1.0f;
+            const ScorePair gs[NG] = {ScorePair(b.mg_material(c) + b.mg_pst(c), b.eg_material(c) + b.eg_pst(c)),
+                EvalFeatures::evaluate_pawn_structure(b, c), EvalFeatures::evaluate_passed_pawns(b, c),
+                EvalFeatures::evaluate_king_safety(b, c), EvalFeatures::evaluate_piece_activity(b, c),
+                EvalFeatures::evaluate_threats(b, c), EvalFeatures::evaluate_mobility(b, c),
+                EvalFeatures::evaluate_material_imbalances(b, c), EvalFeatures::evaluate_passed_extras(b, c)};
+            for (int g = 0; g < NG; ++g) { r.g_mg[g] += sg * gs[g].mg; r.g_eg[g] += sg * gs[g].eg; eg_total += int(sg) * gs[g].eg; }
+        }
+        r.scale = static_cast<uint8_t>(Evaluator::eg_scale(b, eg_total));
         r.reg_w = static_cast<uint8_t>(st::king_region(b, Color::White));
         r.reg_b = static_cast<uint8_t>(st::king_region(b, Color::Black));
         ok[i] = 1;
@@ -120,8 +137,8 @@ inline double plan_lse(const Model& m, const float* psi, int reg, int phase, dou
     return vmax + tau * std::log(s);
 }
 
-int train(const std::string& in_path, const std::string& out_path, bool drop_ks, int epochs, double lr, double l2,
-          double tau0, double tau1, int threads, uint32_t seed) {
+int train(const std::string& in_path, const std::string& out_path, bool drop_ks, const std::string& drop, int epochs, double lr, double l2,
+          double tau0, double tau1, int threads, uint32_t seed, const std::vector<size_t>& segs) {
     std::ifstream in(in_path, std::ios::binary);
     std::vector<Rec> recs;
     Rec r;
@@ -129,7 +146,17 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
     std::vector<uint32_t> tr, va;
     for (uint32_t i = 0; i < recs.size(); ++i) ((i * 2654435761u) % 100 < 5 ? va : tr).push_back(i);
     std::cout << "[ST] " << recs.size() << " positions (" << tr.size() << " train, " << va.size() << " val), drop_ks=" << drop_ks << "\n";
-    auto base = [&](const Rec& x) { return drop_ks ? x.base_noks : x.base_full; };
+    bool keep[NG]; for (int g = 0; g < NG; ++g) keep[g] = drop.find(kGroup[g]) == std::string::npos && !(drop_ks && g == 3);
+    if (drop_ks && drop.find("ks") == std::string::npos) {}
+    std::vector<float> basev(recs.size());
+    for (size_t i = 0; i < recs.size(); ++i) {
+        const Rec& x = recs[i]; double mg = 0, eg = 0;
+        for (int g = 0; g < NG; ++g) if (keep[g]) { mg += x.g_mg[g]; eg += x.g_eg[g]; }
+        const double tempo = (g_eval_params.tempo_mg * x.phase + g_eval_params.tempo_eg * (24 - x.phase)) / 24.0;
+        basev[i] = static_cast<float>((mg * x.phase + eg * (x.scale / 64.0) * (24 - x.phase)) / 24.0 + x.stm * tempo);
+    }
+    std::cout << "[ST] dropped groups:"; for (int g = 0; g < NG; ++g) if (!keep[g]) std::cout << ' ' << kGroup[g]; std::cout << "\n";
+    auto base = [&](const Rec& x) { return double(basev[&x - recs.data()]); };
 
     // Fit K on the full classical evaluation.
     auto loss_base = [&](double K, const std::vector<uint32_t>& idx, bool full) {
@@ -213,6 +240,21 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
         std::cout << "[ST] epoch " << ep + 1 << " tau " << tau_now << " val(lse) " << evaluate(va, tau_now)
                   << " val(max) " << evaluate(va, 0.0) << " train(max) " << evaluate(std::vector<uint32_t>(tr.begin(), tr.begin() + std::min<size_t>(tr.size(), 200000)), 0.0) << "\n" << std::flush;
     }
+    // Validation loss by data segment (--seg a,b,... index boundaries), base vs model.
+    if (!segs.empty()) {
+        std::vector<size_t> bnd = segs; bnd.insert(bnd.begin(), 0); bnd.push_back(recs.size());
+        for (size_t sgi = 0; sgi + 1 < bnd.size(); ++sgi) {
+            double sb = 0, sm = 0, sf = 0; size_t n = 0;
+            for (uint32_t i : va) {
+                if (i < bnd[sgi] || i >= bnd[sgi + 1]) continue;
+                const Rec& x = recs[i]; double p[M];
+                const double em = base(x) + plan_lse(m, x.psi_w, x.reg_w, x.phase, 0.0, p) - plan_lse(m, x.psi_b, x.reg_b, x.phase, 0.0, p);
+                const double db = sigmoid(base(x), K) - x.y, dm = sigmoid(em, K) - x.y, df = sigmoid(x.base_full, K) - x.y;
+                sb += db * db; sm += dm * dm; sf += df * df; ++n;
+            }
+            std::cout << "[ST] segment " << sgi << " (" << n << " val): full HCE " << sf / n << "  base " << sb / n << "  model " << sm / n << "\n";
+        }
+    }
     // Plan usage statistics (hard max) on the validation set.
     long use[KB][M] = {};
     for (uint32_t i : va) {
@@ -231,16 +273,39 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
 
 } // namespace
 
+int bench(const std::string& data, const std::string& weights) {
+    std::vector<Board> boards; std::ifstream in(data); std::string line;
+    while (boards.size() < 4000 && std::getline(in, line)) { Board b; b.load_fen(line.substr(0, line.find('|'))); boards.push_back(b); }
+    auto run = [&](const char* name, auto fn) {
+        long sum = 0; auto t0 = std::chrono::steady_clock::now();
+        for (int rep = 0; rep < 50; ++rep) for (const auto& b : boards) sum += fn(b);
+        const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / (50.0 * boards.size());
+        std::cout << name << ": " << ns << " ns/eval (checksum " << sum << ")\n";
+    };
+    Evaluator::set_mode(EvalMode::MasterPositional);
+    run("hce eval", [](const Board& b) { Evaluator::reset_incremental_cache(); return Evaluator::evaluate_fast(b); });
+    run("hce eval (pawn hash warm)", [](const Board& b) { return Evaluator::evaluate_fast(b); });
+    st::load_weights(weights); Evaluator::set_mode(EvalMode::SpectralTropical);
+    run("spectral eval", [](const Board& b) { return Evaluator::evaluate_fast(b); });
+    float psi[D];
+    run("plan features x2", [&](const Board& b) { st::plan_features(b, Color::White, psi); st::plan_features(b, Color::Black, psi); return int(psi[0]); });
+    run("plan term", [](const Board& b) { return st::plan_term_white(b); });
+    return 0;
+}
+
 int main(int argc, char** argv) {
     Zobrist::init(); MoveGenerator::init(); Evaluator::init();
     std::string mode, in_path, out_path; std::vector<std::string> data;
-    bool drop_ks = false; int epochs = 12, threads = 2; double lr = 0.3, l2 = 1e-4, tau0 = 40, tau1 = 2; uint32_t seed = 1;
+    std::vector<size_t> segs; std::string drop; bool drop_ks = false; int epochs = 12, threads = 2; double lr = 0.3, l2 = 1e-4, tau0 = 40, tau1 = 2; uint32_t seed = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--extract" && i + 1 < argc) { mode = "extract"; out_path = argv[++i]; while (i + 1 < argc && argv[i + 1][0] != '-') data.push_back(argv[++i]); }
+        if (a == "--bench" && i + 2 < argc) { const std::string d = argv[i + 1], w = argv[i + 2]; return bench(d, w); }
+        else if (a == "--extract" && i + 1 < argc) { mode = "extract"; out_path = argv[++i]; while (i + 1 < argc && argv[i + 1][0] != '-') data.push_back(argv[++i]); }
         else if (a == "--train" && i + 1 < argc) { mode = "train"; in_path = argv[++i]; }
         else if (a == "--out" && i + 1 < argc) out_path = argv[++i];
         else if (a == "--drop-ks") drop_ks = true;
+        else if (a == "--drop" && i + 1 < argc) drop = argv[++i];
+        else if (a == "--seg" && i + 1 < argc) { std::stringstream ss(argv[++i]); std::string t; while (std::getline(ss, t, ',')) segs.push_back(std::stoul(t)); }
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (a == "--lr" && i + 1 < argc) lr = std::stod(argv[++i]);
         else if (a == "--l2" && i + 1 < argc) l2 = std::stod(argv[++i]);
@@ -254,7 +319,7 @@ int main(int argc, char** argv) {
     omp_set_num_threads(threads);
 #endif
     if (mode == "extract") return extract(out_path, data);
-    if (mode == "train") return train(in_path, out_path, drop_ks, epochs, lr, l2, tau0, tau1, threads, seed);
+    if (mode == "train") return train(in_path, out_path, drop_ks, drop, epochs, lr, l2, tau0, tau1, threads, seed, segs);
     std::cerr << "usage: tune_st --extract OUT DATA... | --train IN --out WEIGHTS [--drop-ks]\n";
     return 2;
 }

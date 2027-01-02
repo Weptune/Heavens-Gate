@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 
 namespace heavensgate::st {
 
@@ -81,14 +84,15 @@ void init() {
 
 int king_region(const Board& board, Color c) {
     const Color o = ~c;
+    const int q = (board.pieces(make_piece(c, PieceType::Queen)) ? 4 : 0) + (board.side_to_move() == c ? 8 : 0);
     const Square k = board.king_square(o);
-    if (k == Square::None) return 3;
+    if (k == Square::None) return 3 + q;
     const int r = static_cast<int>(rank_of(k)), f = static_cast<int>(file_of(k));
     const int rr = o == Color::White ? r : 7 - r;
-    if (rr >= 2) return 3;
-    if (f >= 5) return 0;
-    if (f <= 2) return 1;
-    return 2;
+    if (rr >= 2) return 3 + q;
+    if (f >= 5) return 0 + q;
+    if (f <= 2) return 1 + q;
+    return 2 + q;
 }
 
 void plan_features(const Board& board, Color c, float* psi) {
@@ -111,17 +115,31 @@ void plan_features(const Board& board, Color c, float* psi) {
     const Bitboard op_nok = att[1][0] | att[1][1] | att[1][2] | att[1][3] | att[1][4];
     const Bitboard op_all = op_nok | att[1][5];
 
-    // King-attack group: heat-kernel proximity and king-zone flux.
-    if (ek != Square::None) {
-        const size_t e = static_cast<size_t>(ek);
-        const auto& KH = s_king_heat;
-        const auto& NH = s_knight_heat;
-        for (Bitboard b = board.pieces(make_piece(c, PieceType::Knight)); b;) psi[0] += 8.0f * NH[static_cast<size_t>(pop_lsb(b))][e];
-        for (Bitboard b = board.pieces(make_piece(c, PieceType::Bishop)); b;) psi[1] += 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
-        for (Bitboard b = board.pieces(make_piece(c, PieceType::Rook)); b;) psi[2] += 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
-        for (Bitboard b = board.pieces(make_piece(c, PieceType::Queen)); b;) psi[3] += 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
+    // One pass over our pieces: heat-kernel proximity to the enemy king (knight
+    // graph for knights, king graph otherwise), king-zone attack edges, and the
+    // Laplacian degree (safe mobility).
+    const Bitboard zone = ek != Square::None ? (AttackMasks::king_attacks(ek) | square_bb(ek)) : EmptyBB;
+    const size_t e = ek != Square::None ? static_cast<size_t>(ek) : 0;
+    const auto& KH = s_king_heat;
+    const auto& NH = s_knight_heat;
+    const Bitboard mob_mask = ~own & ~att[1][0];
+    int units = 0, attackers = 0, mob = 0;
+    static constexpr int kUnits[5] = {0, 3, 3, 5, 8};
+    for (int t = 1; t <= 4; ++t) {
+        for (Bitboard b = board.pieces(make_piece(c, static_cast<PieceType>(t))); b;) {
+            const Square s = pop_lsb(b);
+            const Bitboard a = t == 1 ? AttackMasks::knight_attacks(s)
+                             : t == 2 ? AttackMasks::bishop_attacks(s, occ)
+                             : t == 3 ? AttackMasks::rook_attacks(s, occ) : AttackMasks::queen_attacks(s, occ);
+            mob += popcount(a & mob_mask);
+            if (a & zone) { units += kUnits[t]; ++attackers; }
+            psi[t - 1] += 8.0f * (t == 1 ? NH[static_cast<size_t>(s)][e] : KH[static_cast<size_t>(s)][e]);
+        }
+    }
+    psi[20] = static_cast<float>(mob) / 4.0f;
+    if (ek == Square::None) { psi[0] = psi[1] = psi[2] = psi[3] = 0.0f; }
 
-        const Bitboard zone = AttackMasks::king_attacks(ek) | square_bb(ek);
+    if (ek != Square::None) {
         psi[4] = static_cast<float>(popcount(zone & my_all));
         psi[5] = static_cast<float>(popcount(zone & my_all & ~op_nok));
 
@@ -133,18 +151,6 @@ void plan_features(const Board& board, Color c, float* psi) {
         psi[7] = static_cast<float>(popcount(bchk & att[0][2]));
         psi[8] = static_cast<float>(popcount(rchk & att[0][3]));
         psi[9] = static_cast<float>(popcount((bchk | rchk) & att[0][4]));
-
-        int units = 0, attackers = 0;
-        auto count = [&](PieceType pt, int wgt, auto fn) {
-            for (Bitboard b = board.pieces(make_piece(c, pt)); b;) {
-                const Square s = pop_lsb(b);
-                if (fn(s) & zone) { units += wgt; ++attackers; }
-            }
-        };
-        count(PieceType::Knight, 3, [](Square s) { return AttackMasks::knight_attacks(s); });
-        count(PieceType::Bishop, 3, [&](Square s) { return AttackMasks::bishop_attacks(s, occ); });
-        count(PieceType::Rook, 5, [&](Square s) { return AttackMasks::rook_attacks(s, occ); });
-        count(PieceType::Queen, 8, [&](Square s) { return AttackMasks::queen_attacks(s, occ); });
         psi[10] = static_cast<float>(units) / 4.0f;
         psi[11] = static_cast<float>(attackers);
 
@@ -184,15 +190,6 @@ void plan_features(const Board& board, Color c, float* psi) {
         }
     }
 
-    // Laplacian degrees: safe mobility of the pieces.
-    const Bitboard mob_mask = ~own & ~att[1][0];
-    int mob = 0;
-    for (Bitboard b = board.pieces(make_piece(c, PieceType::Knight)); b;) mob += popcount(AttackMasks::knight_attacks(pop_lsb(b)) & mob_mask);
-    for (Bitboard b = board.pieces(make_piece(c, PieceType::Bishop)); b;) mob += popcount(AttackMasks::bishop_attacks(pop_lsb(b), occ) & mob_mask);
-    for (Bitboard b = board.pieces(make_piece(c, PieceType::Rook)); b;) mob += popcount(AttackMasks::rook_attacks(pop_lsb(b), occ) & mob_mask);
-    for (Bitboard b = board.pieces(make_piece(c, PieceType::Queen)); b;) mob += popcount(AttackMasks::queen_attacks(pop_lsb(b), occ) & mob_mask);
-    psi[20] = static_cast<float>(mob) / 4.0f;
-
     // Threat energy on the attack graph: value gradient along attack edges, and
     // the value of enemy pieces with no defending edge.
     for (int t = 0; t < 5; ++t) {
@@ -231,18 +228,44 @@ void plan_features(const Board& board, Color c, float* psi) {
     psi[27] = static_cast<float>(popcount(my_pawns)) / 4.0f;
 }
 
+namespace {
+// Runtime layout: [region][mg/eg][feature, last = bias][plan padded to 8], so the
+// eight plan values are updated together, one feature at a time.
+alignas(32) float s_rt[KB][2][D + 1][8];
+}
+
+void rebuild_runtime() {
+    for (int k = 0; k < KB; ++k)
+        for (int e = 0; e < 2; ++e)
+            for (int d = 0; d <= D; ++d)
+                for (int j = 0; j < 8; ++j)
+                    s_rt[k][e][d][j] = j < M ? g_plans.w[k][j][e][d] : (d == D ? -1e9f : 0.0f);
+}
+
 float plan_value_arg(const float* psi, int region, int phase, int& arg) {
     const float pm = static_cast<float>(phase) / 24.0f, pe = 1.0f - pm;
-    float best = -1e30f;
-    arg = 0;
-    for (int j = 0; j < M; ++j) {
-        const float* wm = g_plans.w[region][j][0];
-        const float* we = g_plans.w[region][j][1];
-        float vm = wm[D], ve = we[D];
-        for (int d = 0; d < D; ++d) { vm += wm[d] * psi[d]; ve += we[d] * psi[d]; }
-        const float v = vm * pm + ve * pe;
-        if (v > best) { best = v; arg = j; }
+    const auto& tm = s_rt[region][0];
+    const auto& te = s_rt[region][1];
+    alignas(32) float v[8];
+#if defined(__AVX2__) && defined(__FMA__)
+    __m256 vm = _mm256_load_ps(tm[D]), ve = _mm256_load_ps(te[D]);
+    for (int d = 0; d < D; ++d) {
+        const __m256 x = _mm256_set1_ps(psi[d]);
+        vm = _mm256_fmadd_ps(_mm256_load_ps(tm[d]), x, vm);
+        ve = _mm256_fmadd_ps(_mm256_load_ps(te[d]), x, ve);
     }
+    _mm256_store_ps(v, _mm256_fmadd_ps(vm, _mm256_set1_ps(pm), _mm256_mul_ps(ve, _mm256_set1_ps(pe))));
+#else
+    float vm[8], ve[8];
+    for (int j = 0; j < 8; ++j) { vm[j] = tm[D][j]; ve[j] = te[D][j]; }
+    for (int d = 0; d < D; ++d)
+        for (int j = 0; j < 8; ++j) { vm[j] += tm[d][j] * psi[d]; ve[j] += te[d][j] * psi[d]; }
+    for (int j = 0; j < 8; ++j) v[j] = vm[j] * pm + ve[j] * pe;
+#endif
+    float best = v[0];
+    arg = 0;
+    for (int j = 1; j < 8; ++j)
+        if (v[j] > best) { best = v[j]; arg = j; }
     return best;
 }
 
@@ -274,6 +297,7 @@ bool load_weights(const std::string& path) {
                 for (float& x : ph)
                     if (!(in >> x)) return false;
     g_plans = w;
+    rebuild_runtime();
     g_drop_king_safety = drop != 0;
     g_enabled = true;
     return true;
