@@ -124,7 +124,8 @@ void UCI::loop(const std::string& first_line) {
     engine.set_book_enabled(false); // Testers supply openings; OwnBook is opt-in.
     engine.set_uci_output(true);
 
-    Evaluator::set_mode(EvalMode::MasterPositional);
+    EvalMode uci_eval_mode = EvalMode::MasterPositional;
+    Evaluator::set_mode(uci_eval_mode);
     engine.tt().resize(64);
 
     std::thread search_thread;
@@ -170,9 +171,10 @@ void UCI::loop(const std::string& first_line) {
             std::cout << "option name NMP_EvalMargin type spin default " << g_search_params.nmp_eval_margin << " min 0 max 1000\n";
             std::cout << "option name Singular_Margin type spin default " << g_search_params.singular_margin << " min 0 max 20\n";
             std::cout << "option name Aspiration_Window_Delta type spin default " << g_search_params.aspiration_window_delta << " min 5 max 100\n";
+            std::cout << "option name EvalMode type combo default HCE var HCE var Spectral\n";
             std::cout << "uciok" << std::endl;
         } else if (cmd == "isready") {
-            Evaluator::set_mode(EvalMode::MasterPositional);
+            Evaluator::set_mode(uci_eval_mode);
             std::cout << "readyok" << std::endl;
         } else if (cmd == "bench") {
             stop_search();
@@ -187,7 +189,10 @@ void UCI::loop(const std::string& first_line) {
             ss >> token; // value
             std::getline(ss >> std::ws, val); // Rest of line: paths may contain spaces.
             while (!val.empty() && (val.back() == '\r' || val.back() == ' ')) val.pop_back();
-            if (name == "OwnBook") {
+            if (name == "EvalMode") {
+                uci_eval_mode = (val == "Spectral") ? EvalMode::SpectralTropical : EvalMode::MasterPositional;
+                Evaluator::set_mode(uci_eval_mode);
+            } else if (name == "OwnBook") {
                 engine.set_book_enabled(val == "true");
             } else if (name == "MoveOverhead" && !val.empty()) {
                 engine.set_move_overhead(std::stod(val));
@@ -230,7 +235,7 @@ void UCI::loop(const std::string& first_line) {
             }
         } else if (cmd == "ucinewgame") {
             stop_search();
-            Evaluator::set_mode(EvalMode::MasterPositional);
+            Evaluator::set_mode(uci_eval_mode);
             board.clear();
             FEN::parse(FEN::StartPOS, board);
             engine.clear();

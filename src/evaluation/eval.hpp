@@ -39,7 +39,7 @@ private:
     static int evaluate_side(const Board& board, Color side);
     static ScorePair side_totals(const Board& board, Color side);
 
-    static thread_local EvalMode current_mode_;
+    static EvalMode current_mode_; // process-wide: the search runs on other threads
 };
 
 } // namespace heavensgate

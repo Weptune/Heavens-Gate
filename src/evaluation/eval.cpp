@@ -8,7 +8,7 @@
 
 namespace heavensgate {
 
-thread_local EvalMode Evaluator::current_mode_ = EvalMode::MasterPositional;
+EvalMode Evaluator::current_mode_ = EvalMode::MasterPositional;
 
 void Evaluator::init() {
     PST::init();
@@ -136,6 +136,7 @@ int Evaluator::evaluate(const Board& board) {
 }
 
 int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
+    if (current_mode_ == EvalMode::SpectralTropical) return evaluate(board);
     const int phase = std::min(24, board.game_phase());
     const int tempo = (g_eval_params.tempo_mg * phase + g_eval_params.tempo_eg * (24 - phase)) / 24;
 
