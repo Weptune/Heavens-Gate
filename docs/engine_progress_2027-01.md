@@ -67,6 +67,18 @@ it paid off once the quiescence stand-pat used the same correction.
 | No correction update from a lazy (material + PST) eval | 160 | -4 | |
 | TT same-position replacement within 3 plies | 162 | +2 | |
 | Null test (identical binaries, VM harness) | 288 | +8 | [-16, +33] |
+| Stack: 64K correction tables + stronger and continuation correction | 160 | -13 | |
+| Stack: 64K correction tables + fifty-move scaling | 126 | -22 | |
+| Stack: 64K tables + fifty-move scaling + history malus | 236 | -1 | |
+| Null-move reduction base 3 -> 4 | 150 | -12 | |
+| ProbCut margin 200 -> 150 | 76 | -41 | |
+| Singular margin 2 -> 3 cp per ply | 98 | -10 | |
+| Endgame scale min(64, 36 + 7 x pawns of the stronger side) | 150 | +5 | |
+| Lazy eval margin 320 -> 250 | 158 | -13 | |
+| Margins from 141 SPSA iterations on the current search (pooled) | 206 | about -17 | |
+
+Single changes worth about +10 cannot be resolved in 1000 games, and the three
+that ended near +10 did not add up when stacked.
 | Margins from 235 SPSA iterations (tuned on an earlier `dev`) | 126 | -25 | |
 
 ## Spectral and tropical terms
