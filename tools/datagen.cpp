@@ -27,7 +27,7 @@ using namespace heavensgate;
 
 int main(int argc, char** argv) {
     if (argc < 6) {
-        std::cerr << "usage: heavensgate_datagen <book.epd> <games> <nodes> <seed> <out.txt> [random_plies]\n";
+        std::cerr << "usage: heavensgate_datagen <book.epd> <games> <nodes> <seed> <out.txt> [random_plies] [hce|spectral]\n";
         return 2;
     }
     Zobrist::init(); MoveGenerator::init(); Evaluator::init();
@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
     std::mt19937_64 rng(std::stoull(argv[4]));
     std::ofstream out(argv[5], std::ios::app);
     const int random_plies = argc > 6 ? std::stoi(argv[6]) : 4;
+    if (argc > 7 && std::string(argv[7]) == "spectral") Evaluator::set_mode(EvalMode::SpectralTropical);
 
     TranspositionTable table(16);
     auto engine = std::make_unique<SearchEngine>(&table);
