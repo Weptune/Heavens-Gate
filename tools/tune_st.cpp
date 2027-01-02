@@ -18,6 +18,7 @@
 #include "../src/evaluation/eval_params.hpp"
 #include "../src/evaluation/spectral_tropical.hpp"
 #include "../src/movegen/movegen.hpp"
+#include "../src/movegen/move_list.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -138,7 +139,7 @@ inline double plan_lse(const Model& m, const float* psi, int reg, int phase, dou
 }
 
 int train(const std::string& in_path, const std::string& out_path, bool drop_ks, const std::string& drop, int epochs, double lr, double l2,
-          double tau0, double tau1, int threads, uint32_t seed, const std::vector<size_t>& segs) {
+          double tau0, double tau1, int threads, uint32_t seed, const std::vector<size_t>& segs, double ldev, bool use_clamp) {
     std::ifstream in(in_path, std::ios::binary);
     std::vector<Rec> recs;
     Rec r;
@@ -146,8 +147,8 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
     std::vector<uint32_t> tr, va;
     for (uint32_t i = 0; i < recs.size(); ++i) ((i * 2654435761u) % 100 < 5 ? va : tr).push_back(i);
     std::cout << "[ST] " << recs.size() << " positions (" << tr.size() << " train, " << va.size() << " val), drop_ks=" << drop_ks << "\n";
+    if (drop.find("ks") != std::string::npos) drop_ks = true;  // the engine flag must match the fitted base
     bool keep[NG]; for (int g = 0; g < NG; ++g) keep[g] = drop.find(kGroup[g]) == std::string::npos && !(drop_ks && g == 3);
-    if (drop_ks && drop.find("ks") == std::string::npos) {}
     std::vector<float> basev(recs.size());
     for (size_t i = 0; i < recs.size(); ++i) {
         const Rec& x = recs[i]; double mg = 0, eg = 0;
@@ -172,6 +173,20 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
     const double K = 0.5 * (lo + hi);
     std::cout << "[ST] K=" << K << "  val loss: full HCE " << loss_base(K, va, true) << ", base used " << loss_base(K, va, false) << "\n";
 
+    // Feature box from the training set (0.05% / 99.95% quantiles), applied to every record.
+    float flo[D], fhi[D];
+    {
+        std::vector<float> col; col.reserve(2 * tr.size() / 10 + 2);
+        for (int d = 0; d < D; ++d) {
+            col.clear();
+            for (size_t t = 0; t < tr.size(); t += 10) { col.push_back(recs[tr[t]].psi_w[d]); col.push_back(recs[tr[t]].psi_b[d]); }
+            std::sort(col.begin(), col.end());
+            flo[d] = col[size_t(0.0005 * (col.size() - 1))]; fhi[d] = col[size_t(0.9995 * (col.size() - 1))];
+        }
+        if (use_clamp)
+            for (auto& x : recs)
+                for (int d = 0; d < D; ++d) { x.psi_w[d] = std::clamp(x.psi_w[d], flo[d], fhi[d]); x.psi_b[d] = std::clamp(x.psi_b[d], flo[d], fhi[d]); }
+    }
     Model m{}; std::mt19937 rng(seed); std::normal_distribution<float> nd(0.0f, 1.0f);
     for (auto& reg : m.w) for (auto& pl : reg) for (auto& ph : pl) { for (int d = 0; d < D; ++d) ph[d] = 0.5f * nd(rng); ph[D] = 5.0f * nd(rng); }
     constexpr size_t NP = sizeof(Model) / sizeof(float);
@@ -227,9 +242,16 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
             }
             const double inv = 1.0 / double(b1 - b0);
             const double lr_t = lr * (frac < 0.8 ? 1.0 : 0.2 + 0.8 * (1.0 - frac) / 0.2);
+            // Penalties: l2 on every coefficient, ldev on each plan's deviation from the
+            // mean plan of its region (keeps the plans close to one shared linear form).
+            std::vector<double> mean((size_t)KB * 2 * (D + 1), 0.0);
+            for (int k = 0; k < KB; ++k) for (int j = 0; j < M; ++j) for (int e = 0; e < 2; ++e) for (int d = 0; d <= D; ++d)
+                mean[(size_t(k) * 2 + e) * (D + 1) + d] += m.w[k][j][e][d] / double(M);
             for (size_t k = 0; k < NP; ++k) {
                 const bool is_bias = (k % (D + 1)) == size_t(D);
-                const double gk = grad[k] * inv + (is_bias ? 0.0 : l2 * W[k]);
+                const size_t d = k % (D + 1), e = (k / (D + 1)) % 2, reg = k / (size_t(M) * 2 * (D + 1));
+                const double dev = W[k] - mean[(reg * 2 + e) * (D + 1) + d];
+                const double gk = grad[k] * inv + (is_bias ? 0.0 : l2 * W[k] + ldev * dev);
                 mom[k] = 0.9 * mom[k] + 0.1 * gk;
                 vel[k] = 0.999 * vel[k] + 0.001 * gk * gk;
                 const double mh = mom[k] / (1 - std::pow(0.9, double(step + 1))), vh = vel[k] / (1 - std::pow(0.999, double(step + 1)));
@@ -264,6 +286,8 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
     }
     for (int k = 0; k < KB; ++k) { std::cout << "[ST] region " << k << " plan use:"; for (int j = 0; j < M; ++j) std::cout << ' ' << use[k][j]; std::cout << "\n"; }
     std::memcpy(&st::g_plans, &m, sizeof(Model));
+    st::g_clamp = use_clamp;
+    for (int d = 0; d < D; ++d) { st::g_clamp_lo[d] = flo[d]; st::g_clamp_hi[d] = fhi[d]; }
     st::g_drop_king_safety = drop_ks;
     st::save_weights(out_path);
     std::cout << "[ST] wrote " << out_path << "\n";
@@ -293,17 +317,49 @@ int bench(const std::string& data, const std::string& weights) {
     return 0;
 }
 
+// Plan-term magnitude on data positions and on positions two random plies later
+// (closer to what a search visits).
+int diag(const std::string& data, const std::string& weights) {
+    if (!st::load_weights(weights)) { std::cerr << "cannot load " << weights << "\n"; return 1; }
+    std::ifstream in(data); std::string line; std::mt19937 rng(5);
+    std::vector<double> a, b;
+    int n = 0;
+    while (n < 20000 && std::getline(in, line)) {
+        if (rng() % 50) continue;
+        Board bd; bd.load_fen(line.substr(0, line.find('|')));
+        a.push_back(std::abs(st::plan_term_white(bd)));
+        for (int ply = 0; ply < 2; ++ply) {
+            MoveList ml; MoveGenerator::generate_legal_moves(bd, ml);
+            if (ml.size() == 0) break;
+            bd.make_move(ml[rng() % ml.size()]);
+        }
+        b.push_back(std::abs(st::plan_term_white(bd)));
+        ++n;
+    }
+    auto rep = [](const char* name, std::vector<double> v) {
+        std::sort(v.begin(), v.end()); double s = 0; for (double x : v) s += x;
+        std::cout << name << ": mean " << s / v.size() << "  p90 " << v[v.size() * 9 / 10] << "  p99 " << v[v.size() * 99 / 100] << "  max " << v.back() << "\n";
+    };
+    rep("|plan term| data     ", a);
+    rep("|plan term| +2 random", b);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     Zobrist::init(); MoveGenerator::init(); Evaluator::init();
     std::string mode, in_path, out_path; std::vector<std::string> data;
+    double ldev = 0; bool use_clamp = false;
     std::vector<size_t> segs; std::string drop; bool drop_ks = false; int epochs = 12, threads = 2; double lr = 0.3, l2 = 1e-4, tau0 = 40, tau1 = 2; uint32_t seed = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--bench" && i + 2 < argc) { const std::string d = argv[i + 1], w = argv[i + 2]; return bench(d, w); }
+        if (a == "--diag" && i + 2 < argc) { const std::string d = argv[i + 1], w = argv[i + 2]; return diag(d, w); }
+        else if (a == "--bench" && i + 2 < argc) { const std::string d = argv[i + 1], w = argv[i + 2]; return bench(d, w); }
         else if (a == "--extract" && i + 1 < argc) { mode = "extract"; out_path = argv[++i]; while (i + 1 < argc && argv[i + 1][0] != '-') data.push_back(argv[++i]); }
         else if (a == "--train" && i + 1 < argc) { mode = "train"; in_path = argv[++i]; }
         else if (a == "--out" && i + 1 < argc) out_path = argv[++i];
         else if (a == "--drop-ks") drop_ks = true;
+        else if (a == "--ldev" && i + 1 < argc) ldev = std::stod(argv[++i]);
+        else if (a == "--clamp") use_clamp = true;
         else if (a == "--drop" && i + 1 < argc) drop = argv[++i];
         else if (a == "--seg" && i + 1 < argc) { std::stringstream ss(argv[++i]); std::string t; while (std::getline(ss, t, ',')) segs.push_back(std::stoul(t)); }
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
@@ -319,7 +375,7 @@ int main(int argc, char** argv) {
     omp_set_num_threads(threads);
 #endif
     if (mode == "extract") return extract(out_path, data);
-    if (mode == "train") return train(in_path, out_path, drop_ks, drop, epochs, lr, l2, tau0, tau1, threads, seed, segs);
+    if (mode == "train") return train(in_path, out_path, drop_ks, drop, epochs, lr, l2, tau0, tau1, threads, seed, segs, ldev, use_clamp);
     std::cerr << "usage: tune_st --extract OUT DATA... | --train IN --out WEIGHTS [--drop-ks]\n";
     return 2;
 }
