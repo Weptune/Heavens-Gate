@@ -1,4 +1,5 @@
 #include "uci.hpp"
+#include "../evaluation/spectral_tropical.hpp"
 #include "../benchmark/bench.hpp"
 #include "../search/syzygy.hpp"
 #include "../board/board.hpp"
@@ -172,6 +173,7 @@ void UCI::loop(const std::string& first_line) {
             std::cout << "option name Singular_Margin type spin default " << g_search_params.singular_margin << " min 0 max 20\n";
             std::cout << "option name Aspiration_Window_Delta type spin default " << g_search_params.aspiration_window_delta << " min 5 max 100\n";
             std::cout << "option name EvalMode type combo default HCE var HCE var Spectral\n";
+            std::cout << "option name STWeights type string default <empty>\n";
             std::cout << "uciok" << std::endl;
         } else if (cmd == "isready") {
             Evaluator::set_mode(uci_eval_mode);
@@ -189,7 +191,10 @@ void UCI::loop(const std::string& first_line) {
             ss >> token; // value
             std::getline(ss >> std::ws, val); // Rest of line: paths may contain spaces.
             while (!val.empty() && (val.back() == '\r' || val.back() == ' ')) val.pop_back();
-            if (name == "EvalMode") {
+            if (name == "STWeights") {
+                const bool ok = st::load_weights(val);
+                std::cout << "info string spectral-tropical weights " << (ok ? "loaded" : "NOT loaded") << ": " << val << std::endl;
+            } else if (name == "EvalMode") {
                 uci_eval_mode = (val == "Spectral") ? EvalMode::SpectralTropical : EvalMode::MasterPositional;
                 Evaluator::set_mode(uci_eval_mode);
             } else if (name == "OwnBook") {

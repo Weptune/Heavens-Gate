@@ -37,7 +37,7 @@ public:
 
 private:
     static int evaluate_side(const Board& board, Color side);
-    static ScorePair side_totals(const Board& board, Color side);
+    static ScorePair side_totals(const Board& board, Color side, bool king_safety = true);
 
     static EvalMode current_mode_; // process-wide: the search runs on other threads
 };

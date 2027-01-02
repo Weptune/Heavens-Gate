@@ -43,6 +43,7 @@ set(ENGINE_SOURCES
     src/evaluation/eval_features.cpp
     src/evaluation/spectral_graph.cpp
     src/evaluation/tropical_eval.cpp
+    src/evaluation/spectral_tropical.cpp
     src/evaluation/eval.cpp
     src/search/move_picker.cpp
     src/search/tt.cpp
@@ -105,6 +106,7 @@ add_executable(heavensgate_texel_tuner
     src/evaluation/eval_features.cpp
     src/evaluation/spectral_graph.cpp
     src/evaluation/tropical_eval.cpp
+    src/evaluation/spectral_tropical.cpp
     src/evaluation/eval.cpp
 )
 target_include_directories(heavensgate_texel_tuner PRIVATE src)

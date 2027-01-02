@@ -4,6 +4,7 @@
 #include "pst.hpp"
 #include "spectral_graph.hpp"
 #include "tropical_eval.hpp"
+#include "spectral_tropical.hpp"
 #include <algorithm>
 
 namespace heavensgate {
@@ -15,7 +16,7 @@ void Evaluator::init() {
     g_eval_params.init_v2_tables();
     apply_tuned_eval_params(g_eval_params);
     EvalFeatures::init();
-    TropicalEvaluator::instance().load_weights("heavensgate_tropical.trm");
+    st::init();
 }
 
 struct PawnHashEntry {
@@ -28,8 +29,8 @@ static constexpr size_t PAWN_HASH_SIZE = 32768;
 static thread_local std::array<PawnHashEntry, PAWN_HASH_SIZE> s_pawn_hash_table{};
 
 // Terms that depend on pieces, i.e. everything outside the pawn-only hash.
-static ScorePair non_pawn_terms(const Board& board, Color side) {
-    return EvalFeatures::evaluate_king_safety(board, side) + EvalFeatures::evaluate_piece_activity(board, side)
+static ScorePair non_pawn_terms(const Board& board, Color side, bool king_safety = true) {
+    return (king_safety ? EvalFeatures::evaluate_king_safety(board, side) : ScorePair{}) + EvalFeatures::evaluate_piece_activity(board, side)
          + EvalFeatures::evaluate_threats(board, side) + EvalFeatures::evaluate_mobility(board, side)
          + EvalFeatures::evaluate_material_imbalances(board, side) + EvalFeatures::evaluate_passed_extras(board, side);
 }
@@ -39,7 +40,7 @@ ScorePair Evaluator::positional_terms(const Board& board, Color side) {
          + non_pawn_terms(board, side);
 }
 
-ScorePair Evaluator::side_totals(const Board& board, Color side) {
+ScorePair Evaluator::side_totals(const Board& board, Color side, bool king_safety) {
     int mg_material = board.mg_material(side);
     int eg_material = board.eg_material(side);
     int mg_pst = board.mg_pst(side);
@@ -80,7 +81,7 @@ ScorePair Evaluator::side_totals(const Board& board, Color side) {
         }
     }
 
-    ScorePair pos_total = pawn_struct + passed_pawns + non_pawn_terms(board, side);
+    ScorePair pos_total = pawn_struct + passed_pawns + non_pawn_terms(board, side, king_safety);
 
     return {mg_material + mg_pst + pos_total.mg, eg_material + eg_pst + pos_total.eg};
 }
@@ -113,30 +114,10 @@ int Evaluator::eg_scale(const Board& board, int eg_white) {
 }
 
 int Evaluator::evaluate(const Board& board) {
-    if (current_mode_ == EvalMode::SpectralTropical) {
-        // Tier 1: Fast O(1) Bitmask Material + PST Eval (~5 nanoseconds)
-        int white_fast = evaluate_side(board, Color::White);
-        int black_fast = evaluate_side(board, Color::Black);
-        int fast_diff  = (board.side_to_move() == Color::White) ? (white_fast - black_fast) : (black_fast - white_fast);
-
-        // Tier 1 Lazy Cutoff Threshold (+/- 600 cp):
-        // Softened for Classical/Rapid so full Spectral-Tropical graph physics
-        // remain active across all positional battles up to a full Queen lead!
-        if (std::abs(fast_diff) >= 600) {
-            int game_phase = std::min(24, board.game_phase());
-            int tapered_tempo = (g_eval_params.tempo_mg * game_phase + g_eval_params.tempo_eg * (24 - game_phase)) / 24;
-            return fast_diff + tapered_tempo;
-        }
-
-        // Tier 2: Full Spectral-Tropical Graph Eigensolver (High Precision for [-600, +600] cp)
-        return TropicalEvaluator::instance().evaluate(board);
-    }
-
     return evaluate_fast(board);
 }
 
 int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
-    if (current_mode_ == EvalMode::SpectralTropical) return evaluate(board);
     const int phase = std::min(24, board.game_phase());
     const int tempo = (g_eval_params.tempo_mg * phase + g_eval_params.tempo_eg * (24 - phase)) / 24;
 
@@ -151,11 +132,16 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     if (alpha > -ScoreMate + 1000 && simple <= alpha - LAZY_MARGIN) return simple;
 
     // Full evaluation: taper once on the white-relative difference, with the
-    // endgame scale applied to the EG part.
-    const ScorePair w = side_totals(board, Color::White), b = side_totals(board, Color::Black);
+    // endgame scale applied to the EG part. In spectral-tropical mode the plan layer
+    // (tropical quotient of the two sides' plan polynomials) is added, and may take
+    // over the king-safety terms.
+    const bool spectral = current_mode_ == EvalMode::SpectralTropical && st::g_enabled;
+    const bool ks = !(spectral && st::g_drop_king_safety);
+    const ScorePair w = side_totals(board, Color::White, ks), b = side_totals(board, Color::Black, ks);
     const int mg = w.mg - b.mg, eg = w.eg - b.eg;
     const int scaled_eg = eg * eg_scale(board, eg) / 64;
-    const int white_score = (mg * phase + scaled_eg * (24 - phase)) / 24;
+    int white_score = (mg * phase + scaled_eg * (24 - phase)) / 24;
+    if (spectral) white_score += st::plan_term_white(board);
     return (board.side_to_move() == Color::White) ? (white_score + tempo) : (-white_score + tempo);
 }
 
