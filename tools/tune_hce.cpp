@@ -270,6 +270,14 @@ int main(int argc, char** argv) {
         else if (a == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
         else if (a == "--laplace" && i + 1 < argc) laplace = std::stod(argv[++i]);
         else if (a == "--prox" && i + 1 < argc) prox = std::stod(argv[++i]);
+        else if (a == "--freeze" && i + 1 < argc) {
+            // Keep parameters whose names start with one of the comma-separated prefixes fixed.
+            std::vector<std::string> prefixes; std::stringstream ss(argv[++i]); std::string item;
+            while (std::getline(ss, item, ',')) if (!item.empty()) prefixes.push_back(item);
+            for (auto& prm : params)
+                for (const auto& pre : prefixes)
+                    if (prm.name.rfind(pre, 0) == 0) prm.fixed = true;
+        }
         else if (a == "--only" && i + 1 < argc) {
             // Tune only parameters whose names start with one of the comma-separated prefixes.
             std::vector<std::string> prefixes; std::stringstream ss(argv[++i]); std::string item;
