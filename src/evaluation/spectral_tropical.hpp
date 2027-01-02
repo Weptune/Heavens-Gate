@@ -32,7 +32,8 @@ class Board;
 
 namespace st {
 
-constexpr int D  = 34;  // plan features per side
+constexpr int D  = 41;  // plan features per side (34 graph features + 7 classical group scores)
+constexpr int DG = 34;  // first classical group slot
 constexpr int M  = 8;   // plans (tropical monomials) per king region
 constexpr int KB = 16;  // enemy king regions x (side has a queen) x (side is to move)
 
@@ -49,6 +50,7 @@ extern bool g_clamp;
 extern bool g_enabled;            // plan layer on (set when weights are loaded)
 extern bool g_drop_king_safety;   // the plan layer replaces the classical king-safety terms
 extern int g_scale;               // plan term scale in percent (UCI STScale)
+extern bool g_groups;             // classical group scores are plan inputs (slots DG..D-1)
 
 void init();
 // Features of side c's plans. psi must hold D floats.
@@ -62,8 +64,11 @@ float plan_value(const float* psi, int region, int phase);
 float plan_value_arg(const float* psi, int region, int phase, int& arg);
 // White-relative plan term P_white - P_black.
 int plan_term_white(const Board& board);
+// Same, with the seven classical group scores (tapered, in pawns) of each side.
+int plan_term_white(const Board& board, const float* groups_w, const float* groups_b);
 
-// Weights file: "drop_king_safety 0|1", optionally "clamp" and 2*D floats (lo then hi),
+// Weights file: "drop_king_safety 0|1", optionally "groups 0|1", optionally "clamp" and
+// 2*D floats (lo then hi),
 // then KB*M*2*(D+1) floats.
 bool load_weights(const std::string& path);
 // Restores the plan layer compiled into the engine (st_weights.inc).

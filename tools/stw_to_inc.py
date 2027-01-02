@@ -5,7 +5,10 @@ src, dst = sys.argv[1], sys.argv[2]
 tok = open(src).read().split()
 assert tok[0] == "drop_king_safety"
 drop = int(tok[1]); i = 2
-clamp = None
+groups = 0
+if tok[i] == "groups":
+    groups = int(tok[i + 1]); i += 2
+has_clamp = tok[i] == "clamp"
 if tok[i] == "clamp":
     i += 1
     vals = [float(x) for x in tok[i:]]
@@ -17,7 +20,8 @@ with open(dst, "w") as f:
     f.write("// spectral-tropical evaluator (see spectral_tropical.hpp).\n#pragma once\n\n")
     f.write("namespace heavensgate::st {\n\n")
     f.write("constexpr bool kDefaultDropKingSafety = %s;\n" % ("true" if drop else "false"))
-    f.write("constexpr bool kDefaultHasClamp = %s;\n" % ("true" if tok[2] == "clamp" else "false"))
+    f.write("constexpr bool kDefaultGroups = %s;\n" % ("true" if groups else "false"))
+    f.write("constexpr bool kDefaultHasClamp = %s;\n" % ("true" if has_clamp else "false"))
     f.write("constexpr float kDefaultWeights[] = {\n")
     for k in range(0, len(vals), 12):
         f.write("    " + ", ".join(repr(v) + "f" for v in vals[k:k + 12]) + ",\n")

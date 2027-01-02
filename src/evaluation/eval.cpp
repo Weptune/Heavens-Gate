@@ -70,22 +70,12 @@ ScorePair Evaluator::positional_terms(const Board& board, Color side) {
          + non_pawn_terms(board, side);
 }
 
-ScorePair Evaluator::side_totals(const Board& board, Color side, bool king_safety) {
-    int mg_material = board.mg_material(side);
-    int eg_material = board.eg_material(side);
-    int mg_pst = board.mg_pst(side);
-    int eg_pst = board.eg_pst(side);
-
-    if (current_mode_ == EvalMode::MaterialOnly) {
-        return {mg_material + mg_pst, mg_material + mg_pst};
-    }
-
+// Pawn structure and passed-pawn terms of one side, through the pawn hash.
+static void pawn_terms(const Board& board, Color side, ScorePair& pawn_struct, ScorePair& passed_pawns) {
     // Pawn Hash Table Cache: Since pawns move on only ~5-10% of search nodes,
     // caching pawn features reduces evaluation overhead by ~85%.
     Bitboard w_pawns = board.pieces(Piece::WhitePawn);
     Bitboard b_pawns = board.pieces(Piece::BlackPawn);
-    ScorePair pawn_struct{0, 0};
-    ScorePair passed_pawns{0, 0};
     size_t s_idx = static_cast<size_t>(side);
 
     if (w_pawns || b_pawns) {
@@ -110,6 +100,32 @@ ScorePair Evaluator::side_totals(const Board& board, Color side, bool king_safet
             s_pawn_hash_table[pawn_idx].passed_pawns[o_idx] = EvalFeatures::evaluate_passed_pawns(board, opp_side);
         }
     }
+
+}
+
+// The seven classical groups of one side: pawns, passed, activity, threats,
+// mobility, imbalance, passed extras (the plan inputs of the spectral-tropical layer).
+static void side_groups(const Board& board, Color side, ScorePair g[7]) {
+    pawn_terms(board, side, g[0], g[1]);
+    g[2] = EvalFeatures::evaluate_piece_activity(board, side);
+    g[3] = EvalFeatures::evaluate_threats(board, side);
+    g[4] = EvalFeatures::evaluate_mobility(board, side);
+    g[5] = EvalFeatures::evaluate_material_imbalances(board, side);
+    g[6] = EvalFeatures::evaluate_passed_extras(board, side);
+}
+
+ScorePair Evaluator::side_totals(const Board& board, Color side, bool king_safety) {
+    int mg_material = board.mg_material(side);
+    int eg_material = board.eg_material(side);
+    int mg_pst = board.mg_pst(side);
+    int eg_pst = board.eg_pst(side);
+
+    if (current_mode_ == EvalMode::MaterialOnly) {
+        return {mg_material + mg_pst, mg_material + mg_pst};
+    }
+
+    ScorePair pawn_struct{0, 0}, passed_pawns{0, 0};
+    pawn_terms(board, side, pawn_struct, passed_pawns);
 
     ScorePair pos_total = pawn_struct + passed_pawns + non_pawn_terms(board, side, king_safety);
 
@@ -167,6 +183,23 @@ int Evaluator::evaluate_fast(const Board& board, int alpha, int beta) {
     // over the king-safety terms.
     if (s_dump && ++s_dump_count >= s_dump_rate) { s_dump_count = 0; dump_fen(board); }
     const bool spectral = current_mode_ == EvalMode::SpectralTropical && st::g_enabled;
+    if (spectral && st::g_groups) {
+        // Placement (material + piece-square tables) is the only linear part; every
+        // positional group is an input of the tropical plan polynomials.
+        ScorePair gw[7], gb[7];
+        side_groups(board, Color::White, gw);
+        side_groups(board, Color::Black, gb);
+        float fw[7], fb[7];
+        int eg_groups = 0;
+        for (int g = 0; g < 7; ++g) {
+            fw[g] = static_cast<float>(gw[g].mg * phase + gw[g].eg * (24 - phase)) / 2400.0f;
+            fb[g] = static_cast<float>(gb[g].mg * phase + gb[g].eg * (24 - phase)) / 2400.0f;
+            eg_groups += gw[g].eg - gb[g].eg;
+        }
+        const int scaled_eg = base_eg * eg_scale(board, base_eg + eg_groups) / 64;
+        const int white_score = (base_mg * phase + scaled_eg * (24 - phase)) / 24 + st::plan_term_white(board, fw, fb);
+        return (board.side_to_move() == Color::White) ? (white_score + tempo) : (-white_score + tempo);
+    }
     const bool ks = !(spectral && st::g_drop_king_safety);
     const ScorePair w = side_totals(board, Color::White, ks), b = side_totals(board, Color::Black, ks);
     const int mg = w.mg - b.mg, eg = w.eg - b.eg;

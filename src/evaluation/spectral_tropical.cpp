@@ -20,6 +20,7 @@ bool g_clamp = false;
 bool g_enabled = false;
 bool g_drop_king_safety = false;
 int g_scale = 100;
+bool g_groups = false;
 
 namespace {
 
@@ -103,6 +104,7 @@ bool load_defaults() {
     for (size_t k = 0; k < nw; ++k) w[k] = kDefaultWeights[i++];
     rebuild_runtime();
     g_drop_king_safety = kDefaultDropKingSafety;
+    g_groups = kDefaultGroups;
     g_enabled = true;
     return true;
 }
@@ -359,9 +361,15 @@ float plan_value(const float* psi, int region, int phase) {
 }
 
 int plan_term_white(const Board& board) {
+    static const float zero[D - DG] = {};
+    return plan_term_white(board, zero, zero);
+}
+
+int plan_term_white(const Board& board, const float* groups_w, const float* groups_b) {
     float pw[D], pb[D];
     plan_features(board, Color::White, pw);
     plan_features(board, Color::Black, pb);
+    for (int g = 0; g < D - DG; ++g) { pw[DG + g] = groups_w[g]; pb[DG + g] = groups_b[g]; }
     if (g_clamp)
         for (int d = 0; d < D; ++d) {
             pw[d] = std::clamp(pw[d], g_clamp_lo[d], g_clamp_hi[d]);
@@ -382,6 +390,8 @@ bool load_weights(const std::string& path) {
     PlanWeights w{};
     std::string tok;
     if (!(in >> tok)) return false;
+    int groups = 0;
+    if (tok == "groups") { in >> groups; if (!(in >> tok)) return false; }
     bool clamp = false;
     float lo[D], hi[D];
     bool have_first = false;
@@ -402,6 +412,7 @@ bool load_weights(const std::string& path) {
                     if (!(in >> x)) return false;
                 }
     g_clamp = clamp;
+    g_groups = groups != 0;
     for (int d = 0; d < D; ++d) { g_clamp_lo[d] = lo[d]; g_clamp_hi[d] = hi[d]; }
     g_plans = w;
     rebuild_runtime();
@@ -414,6 +425,7 @@ bool save_weights(const std::string& path) {
     std::ofstream out(path);
     if (!out) return false;
     out << "drop_king_safety " << (g_drop_king_safety ? 1 : 0) << "\n";
+    out << "groups " << (g_groups ? 1 : 0) << "\n";
     if (g_clamp) {
         out << "clamp";
         for (float x : g_clamp_lo) out << ' ' << x;
