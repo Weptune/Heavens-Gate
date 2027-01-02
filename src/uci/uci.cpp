@@ -160,15 +160,15 @@ void UCI::loop(const std::string& first_line) {
             std::cout << "option name EnableNMP type check default true\n";
             std::cout << "option name EnableLMR type check default true\n";
             std::cout << "option name NMPGuards type check default false\n";
-            std::cout << "option name LMR_Divisor type string default 2.95\n";
-            std::cout << "option name LMR_HistBonus type spin default 425 min 0 max 5000\n";
-            std::cout << "option name LMR_HistMalus type spin default 72 min 0 max 5000\n";
-            std::cout << "option name RFP_Margin type spin default 163 min 10 max 500\n";
-            std::cout << "option name Futility_Margin type spin default 180 min 10 max 500\n";
-            std::cout << "option name SEE_BadCaptureSlope type spin default 124 min 0 max 500\n";
-            std::cout << "option name SEE_QuietSlope type spin default 15 min 0 max 500\n";
+            std::cout << "option name LMR_Divisor type string default " << g_search_params.lmr_divisor << "\n";
+            std::cout << "option name LMR_HistBonus type spin default " << g_search_params.lmr_hist_bonus << " min 0 max 5000\n";
+            std::cout << "option name LMR_HistMalus type spin default " << g_search_params.lmr_hist_malus << " min 0 max 5000\n";
+            std::cout << "option name RFP_Margin type spin default " << g_search_params.rfp_margin << " min 10 max 500\n";
+            std::cout << "option name Futility_Margin type spin default " << g_search_params.futility_margin << " min 10 max 500\n";
+            std::cout << "option name SEE_BadCaptureSlope type spin default " << g_search_params.see_bad_capture_slope << " min 0 max 500\n";
+            std::cout << "option name SEE_QuietSlope type spin default " << g_search_params.see_quiet_slope << " min 0 max 500\n";
             std::cout << "option name NMP_EvalMargin type spin default " << g_search_params.nmp_eval_margin << " min 0 max 1000\n";
-            std::cout << "option name Singular_Margin type spin default 2 min 0 max 20\n";
+            std::cout << "option name Singular_Margin type spin default " << g_search_params.singular_margin << " min 0 max 20\n";
             std::cout << "option name Aspiration_Window_Delta type spin default " << g_search_params.aspiration_window_delta << " min 5 max 100\n";
             std::cout << "uciok" << std::endl;
         } else if (cmd == "isready") {
