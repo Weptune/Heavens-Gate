@@ -142,6 +142,7 @@ int Evaluator::evaluate_side(const Board& board, Color side) {
 // (not tuned): material configurations that are drawn far more often than the
 // raw score suggests.
 int Evaluator::eg_scale(const Board& board, int eg_white) {
+    if (eg_white == 0) return 64;  // no strong side: keeps the scale colour-symmetric
     const Color strong = eg_white >= 0 ? Color::White : Color::Black, weak = ~strong;
     auto count = [&](Color c, PieceType pt) { return popcount(board.pieces(make_piece(c, pt))); };
     auto npm = [&](Color c) {

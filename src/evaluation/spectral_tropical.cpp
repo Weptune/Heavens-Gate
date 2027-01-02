@@ -54,8 +54,20 @@ void heat_kernel(const int (*moves)[2], int n_moves, double tau, Heat& out) {
         for (int i = 0; i < 64; ++i)
             for (int j = 0; j < 64; ++j) H[i][j] = T[i][j];
     }
+    // Store 8 H, averaged over the board's symmetries (transpose, rank and file
+    // reflection) and rounded to a multiple of 2^-16. Sums of a few such values are
+    // exact in float, so every feature is independent of the order pieces are
+    // visited in and the evaluation is exactly colour-symmetric.
     for (int i = 0; i < 64; ++i)
-        for (int j = 0; j < 64; ++j) out[static_cast<size_t>(i)][static_cast<size_t>(j)] = static_cast<float>(H[i][j]);
+        for (int j = 0; j < 64; ++j) {
+            double t[8];
+            int n = 0;
+            for (int m : {0, 56, 7, 63}) { t[n++] = H[i ^ m][j ^ m]; t[n++] = H[j ^ m][i ^ m]; }
+            std::sort(t, t + 8);  // summation order independent of (i, j)'s orientation
+            double v = 0;
+            for (double x : t) v += x;  // = 8 x the symmetrised kernel
+            out[static_cast<size_t>(i)][static_cast<size_t>(j)] = static_cast<float>(std::round(v * 65536.0) / 65536.0);
+        }
 }
 
 constexpr Bitboard NotA = ~0x0101010101010101ULL, NotH = ~0x8080808080808080ULL;
@@ -70,7 +82,7 @@ inline int cheb(Square a, Square b) {
                     std::abs(static_cast<int>(file_of(a)) - static_cast<int>(file_of(b))));
 }
 
-constexpr float kValue[6] = {1.0f, 3.2f, 3.3f, 5.0f, 9.0f, 0.0f};
+constexpr int kValue10[6] = {10, 32, 33, 50, 90, 0};
 
 inline Bitboard opp_npm_bb(const Board& b, Color c) {
     return b.pieces(make_piece(c, PieceType::Knight)) | b.pieces(make_piece(c, PieceType::Bishop))
@@ -151,7 +163,7 @@ float pawn_fiedler_uncached(Bitboard pawns) {
     double ev[8];
     for (int i = 0; i < n; ++i) ev[i] = a[i][i];
     std::sort(ev, ev + n);
-    return static_cast<float>(std::max(0.0, ev[1]));
+    return static_cast<float>(std::round(std::max(0.0, ev[1]) * 4096.0) / 4096.0);
 }
 
 float pawn_fiedler(Bitboard pawns) {
@@ -216,8 +228,8 @@ void plan_features(const Board& board, Color c, float* psi) {
                              : t == 3 ? AttackMasks::rook_attacks(s, occ) : AttackMasks::queen_attacks(s, occ);
             mob += popcount(a & mob_mask);
             if (a & zone) { units += kUnits[t]; ++attackers; }
-            psi[t - 1] += 8.0f * (t == 1 ? NH[static_cast<size_t>(s)][e] : KH[static_cast<size_t>(s)][e]);
-            const float wide = 8.0f * (t == 1 ? s_knight_heat2[static_cast<size_t>(s)][e] : s_king_heat2[static_cast<size_t>(s)][e]);
+            psi[t - 1] += t == 1 ? NH[static_cast<size_t>(s)][e] : KH[static_cast<size_t>(s)][e];
+            const float wide = t == 1 ? s_knight_heat2[static_cast<size_t>(s)][e] : s_king_heat2[static_cast<size_t>(s)][e];
             psi[t == 1 ? 28 : t == 4 ? 29 : 30] += wide;
         }
     }
@@ -243,10 +255,10 @@ void plan_features(const Board& board, Color c, float* psi) {
         psi[12] = static_cast<float>(std::max(0, 3 - popcount(op_pawns & EvalFeatures::KingShieldMask[oi][e])));
         for (Bitboard b = my_pawns; b;) {
             const size_t p = static_cast<size_t>(pop_lsb(b));
-            psi[13] += 8.0f * KH[p][e];
-            psi[31] += 8.0f * s_king_heat2[p][e];
+            psi[13] += KH[p][e];
+            psi[31] += s_king_heat2[p][e];
         }
-        for (Bitboard b = op_pawns; b;) psi[33] -= 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
+        for (Bitboard b = op_pawns; b;) psi[33] -= KH[static_cast<size_t>(pop_lsb(b))][e];
 
         const int kf = static_cast<int>(file_of(ek));
         const Bitboard majors = board.pieces(make_piece(c, PieceType::Rook)) | board.pieces(make_piece(c, PieceType::Queen));
@@ -257,18 +269,19 @@ void plan_features(const Board& board, Color c, float* psi) {
             if (!(op_pawns & fm)) psi[14] += static_cast<float>(popcount(majors & fm));
         }
         for (Bitboard b = board.pieces(make_piece(o, PieceType::Knight)) | board.pieces(make_piece(o, PieceType::Bishop)); b;)
-            psi[15] += 8.0f * KH[static_cast<size_t>(pop_lsb(b))][e];
+            psi[15] += KH[static_cast<size_t>(pop_lsb(b))][e];
     }
     psi[16] = static_cast<float>(popcount(board.pieces(make_piece(c, PieceType::Queen))));
 
     // Passed pawns: potential, free path, and the king race on the king graph.
     const size_t ci = c == Color::White ? 0 : 1;
+    int pot = 0, race_sum = 0;
     for (Bitboard b = my_pawns; b;) {
         const Square s = pop_lsb(b);
         if (EvalFeatures::PassedPawnMask[ci][static_cast<size_t>(s)] & op_pawns) continue;
         const int r = static_cast<int>(rank_of(s));
         const int rr = c == Color::White ? r : 7 - r;  // 1..6
-        psi[17] += static_cast<float>(rr * rr) / 6.0f;
+        pot += rr * rr;
         const int f = static_cast<int>(file_of(s));
         const Square promo = static_cast<Square>(c == Color::White ? 56 + f : f);
         Bitboard path = file_bb(static_cast<File>(f));
@@ -276,24 +289,29 @@ void plan_features(const Board& board, Color c, float* psi) {
         if (!(path & occ)) psi[18] += static_cast<float>(rr);
         if (ek != Square::None && mk != Square::None) {
             const int race = std::clamp(cheb(ek, promo) - cheb(mk, promo), -4, 4);
-            psi[19] += static_cast<float>(race * rr) / 6.0f;
+            race_sum += race * rr;
         }
     }
+    psi[17] = static_cast<float>(pot) / 6.0f;
+    psi[19] = static_cast<float>(race_sum) / 6.0f;
 
     // Threat energy on the attack graph: value gradient along attack edges, and
-    // the value of enemy pieces with no defending edge.
+    // the value of enemy pieces with no defending edge (integer tenths of a pawn).
+    int energy10 = 0, hanging10 = 0;
     for (int t = 0; t < 5; ++t) {
         for (Bitboard b = board.pieces(make_piece(o, static_cast<PieceType>(t))); b;) {
             const Square s = pop_lsb(b);
             const Bitboard sb = square_bb(s);
             if (!(sb & my_all)) continue;
-            float lowest = 100.0f;
+            int lowest = 1000;
             for (int a = 0; a < 6; ++a)
-                if (att[0][a] & sb) { lowest = a == 5 ? 100.0f : kValue[a]; break; }
-            if (lowest < kValue[t]) psi[21] += kValue[t] - lowest;
-            if (!(sb & op_all)) psi[22] += kValue[t];
+                if (att[0][a] & sb) { lowest = a == 5 ? 1000 : kValue10[a]; break; }
+            if (lowest < kValue10[t]) energy10 += kValue10[t] - lowest;
+            if (!(sb & op_all)) hanging10 += kValue10[t];
         }
     }
+    psi[21] = static_cast<float>(energy10) / 10.0f;
+    psi[22] = static_cast<float>(hanging10) / 10.0f;
 
     // Space: safe central squares in our half, counted twice behind our pawns.
     constexpr Bitboard CentreFiles = 0x3C3C3C3C3C3C3C3CULL;
@@ -320,7 +338,7 @@ void plan_features(const Board& board, Color c, float* psi) {
 
     // King activity: our king's wide-scale heat at every pawn on the board.
     if (mk != Square::None)
-        for (Bitboard b = my_pawns | op_pawns; b;) psi[34] += 8.0f * s_king_heat2[static_cast<size_t>(mk)][static_cast<size_t>(pop_lsb(b))];
+        for (Bitboard b = my_pawns | op_pawns; b;) psi[34] += s_king_heat2[static_cast<size_t>(mk)][static_cast<size_t>(pop_lsb(b))];
 
     // Unstoppable passers in pawn endings (rule of the square on the king graph).
     const bool op_pawn_ending = !(opp_npm_bb(board, o));
@@ -345,15 +363,17 @@ void plan_features(const Board& board, Color c, float* psi) {
         const Bitboard diag = board.pieces(make_piece(c, PieceType::Bishop)) | board.pieces(make_piece(c, PieceType::Queen));
         const Bitboard orth = board.pieces(make_piece(c, PieceType::Rook)) | board.pieces(make_piece(c, PieceType::Queen));
         Bitboard snipers = (AttackMasks::bishop_attacks(ek, EmptyBB) & diag) | (AttackMasks::rook_attacks(ek, EmptyBB) & orth);
+        int pin10 = 0;
         while (snipers) {
             const Square s = pop_lsb(snipers);
             const Bitboard between = AttackMasks::between(s, ek) & occ;
             if (!between || (between & (between - 1))) continue;
             const Square bsq = lsb(between);
             const Piece bp = board.piece_at(bsq);
-            if (color_of(bp) == o) psi[36] += kValue[static_cast<int>(piece_type_of(bp))];
+            if (color_of(bp) == o) pin10 += kValue10[static_cast<int>(piece_type_of(bp))];
             else psi[37] += 1.0f;
         }
+        psi[36] = static_cast<float>(pin10) / 10.0f;
     }
 }
 

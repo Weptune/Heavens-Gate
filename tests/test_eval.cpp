@@ -2,6 +2,7 @@
 #include "../src/evaluation/eval.hpp"
 #include "../src/evaluation/eval_params.hpp"
 #include "../src/core/fen.hpp"
+#include "../src/evaluation/spectral_tropical.hpp"
 
 namespace heavensgate {
 static Board color_mirror(const Board& board) {
@@ -74,5 +75,32 @@ void test_eval() {
     HEAVENSGATE_ASSERT(queen.mg == g_eval_params.imb_queen_vs_rooks_mg && queen.eg == g_eval_params.imb_queen_vs_rooks_eg && rooks.mg == 0 && rooks.eg == g_eval_params.imb_rook_pair_eg,
                       "Queen-vs-rooks interaction must be counted once, separate from rook pair");
     std::cout << "[RUN] Classical eval: tempo, color symmetry, pawn-cache coherence, boxed rooks, single imbalance ... PASSED\n";
+
+    // Spectral-tropical evaluator: plan features, regions and the full evaluation
+    // are exactly colour-symmetric.
+    HEAVENSGATE_ASSERT(st::g_enabled, "Embedded spectral-tropical weights must load");
+    Evaluator::set_mode(EvalMode::SpectralTropical);
+    for (const char* fen : {
+        FEN::StartPOS.data(),
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8",
+        "6k1/5ppp/8/8/8/8/1P3PPP/6K1 b - - 0 1",
+        "2r3k1/p4ppp/1p6/3N4/8/1P3Q2/P4PPP/6K1 w - - 0 1",
+        "8/5k2/8/2P5/8/8/5K2/8 w - - 0 1",
+        "r4rk1/1pp2ppp/p1np1q2/4p3/2B1P1b1/2NP1N2/PPP2PPP/R2Q1RK1 b - - 0 1",
+        "3rr1k1/pp3pp1/1qn2np1/8/3p4/PP1R1P2/2P1NQPP/R1B3K1 b - - 0 1"}) {
+        board.load_fen(fen);
+        const auto mirror = color_mirror(board);
+        HEAVENSGATE_ASSERT(Evaluator::evaluate(board) == Evaluator::evaluate(mirror), "Spectral eval is not colour symmetric");
+        for (Color side : {Color::White, Color::Black}) {
+            float a[st::D], b[st::D];
+            st::plan_features(board, side, a);
+            st::plan_features(mirror, ~side, b);
+            for (int d = 0; d < st::D; ++d) HEAVENSGATE_ASSERT(a[d] == b[d], "Plan feature is not colour symmetric");
+            HEAVENSGATE_ASSERT(st::king_region(board, side) == st::king_region(mirror, ~side), "Plan region is not colour symmetric");
+        }
+    }
+    Evaluator::set_mode(EvalMode::MasterPositional);
+    std::cout << "[RUN] Spectral-tropical eval: embedded weights, colour symmetry of features, regions and score ... PASSED\n";
 }
 } // namespace heavensgate
