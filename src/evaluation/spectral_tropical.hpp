@@ -42,6 +42,7 @@ struct PlanWeights {
 extern PlanWeights g_plans;
 extern bool g_enabled;            // plan layer on (set when weights are loaded)
 extern bool g_drop_king_safety;   // the plan layer replaces the classical king-safety terms
+extern int g_scale;               // plan term scale in percent (UCI STScale)
 
 void init();
 // Features of side c's plans. psi must hold D floats.

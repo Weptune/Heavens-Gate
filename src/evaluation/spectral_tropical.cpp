@@ -16,6 +16,7 @@ namespace heavensgate::st {
 PlanWeights g_plans{};
 bool g_enabled = false;
 bool g_drop_king_safety = false;
+int g_scale = 100;
 
 namespace {
 
@@ -280,7 +281,7 @@ int plan_term_white(const Board& board) {
     plan_features(board, Color::Black, pb);
     const int phase = std::min(24, board.game_phase());
     const float v = plan_value(pw, king_region(board, Color::White), phase) - plan_value(pb, king_region(board, Color::Black), phase);
-    return static_cast<int>(std::lround(v));
+    return static_cast<int>(std::lround(v * static_cast<float>(g_scale) / 100.0f));
 }
 
 bool load_weights(const std::string& path) {
