@@ -380,14 +380,14 @@ void plan_features(const Board& board, Color c, float* psi) {
 namespace {
 // Runtime layout: [region][mg/eg][feature, last = bias][plan padded to 8], so the
 // eight plan values are updated together, one feature at a time.
-alignas(32) float s_rt[KB][2][D + 1][8];
+alignas(32) float s_rt[KB][2][D + 1][LN];
 }
 
 void rebuild_runtime() {
     for (int k = 0; k < KB; ++k)
         for (int e = 0; e < 2; ++e)
             for (int d = 0; d <= D; ++d)
-                for (int j = 0; j < 8; ++j)
+                for (int j = 0; j < LN; ++j)
                     s_rt[k][e][d][j] = j < M ? g_plans.w[k][j][e][d] : (d == D ? -1e9f : 0.0f);
 }
 
@@ -395,25 +395,27 @@ float plan_value_arg(const float* psi, int region, int phase, int& arg) {
     const float pm = static_cast<float>(phase) / 24.0f, pe = 1.0f - pm;
     const auto& tm = s_rt[region][0];
     const auto& te = s_rt[region][1];
-    alignas(32) float v[8];
+    alignas(32) float v[LN];
 #if defined(__AVX2__) && defined(__FMA__)
-    __m256 vm = _mm256_load_ps(tm[D]), ve = _mm256_load_ps(te[D]);
-    for (int d = 0; d < D; ++d) {
-        const __m256 x = _mm256_set1_ps(psi[d]);
-        vm = _mm256_fmadd_ps(_mm256_load_ps(tm[d]), x, vm);
-        ve = _mm256_fmadd_ps(_mm256_load_ps(te[d]), x, ve);
+    for (int l = 0; l < LN; l += 8) {
+        __m256 vm = _mm256_load_ps(&tm[D][l]), ve = _mm256_load_ps(&te[D][l]);
+        for (int d = 0; d < D; ++d) {
+            const __m256 x = _mm256_set1_ps(psi[d]);
+            vm = _mm256_fmadd_ps(_mm256_load_ps(&tm[d][l]), x, vm);
+            ve = _mm256_fmadd_ps(_mm256_load_ps(&te[d][l]), x, ve);
+        }
+        _mm256_store_ps(&v[l], _mm256_fmadd_ps(vm, _mm256_set1_ps(pm), _mm256_mul_ps(ve, _mm256_set1_ps(pe))));
     }
-    _mm256_store_ps(v, _mm256_fmadd_ps(vm, _mm256_set1_ps(pm), _mm256_mul_ps(ve, _mm256_set1_ps(pe))));
 #else
-    float vm[8], ve[8];
-    for (int j = 0; j < 8; ++j) { vm[j] = tm[D][j]; ve[j] = te[D][j]; }
+    float vm[LN], ve[LN];
+    for (int j = 0; j < LN; ++j) { vm[j] = tm[D][j]; ve[j] = te[D][j]; }
     for (int d = 0; d < D; ++d)
-        for (int j = 0; j < 8; ++j) { vm[j] += tm[d][j] * psi[d]; ve[j] += te[d][j] * psi[d]; }
-    for (int j = 0; j < 8; ++j) v[j] = vm[j] * pm + ve[j] * pe;
+        for (int j = 0; j < LN; ++j) { vm[j] += tm[d][j] * psi[d]; ve[j] += te[d][j] * psi[d]; }
+    for (int j = 0; j < LN; ++j) v[j] = vm[j] * pm + ve[j] * pe;
 #endif
     float best = v[0];
     arg = 0;
-    for (int j = 1; j < 8; ++j)
+    for (int j = 1; j < LN; ++j)
         if (v[j] > best) { best = v[j]; arg = j; }
     return best;
 }

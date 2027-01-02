@@ -17,6 +17,7 @@
 #include "../src/evaluation/eval.hpp"
 #include "../src/evaluation/eval_params.hpp"
 #include "../src/evaluation/spectral_tropical.hpp"
+#include "../src/evaluation/pst.hpp"
 #include "../src/movegen/movegen.hpp"
 #include "../src/movegen/move_list.hpp"
 #include <algorithm>
@@ -46,7 +47,8 @@ struct Rec {
     float g_mg[NG], g_eg[NG];  // white - black, per group
     float psi_w[D], psi_b[D];
     uint8_t phase, reg_w, reg_b, scale;
-    int8_t stm, pad[3];
+    int8_t stm, npc, pad[2];
+    uint8_t pc[32], sq[32];  // piece (type + 6 * colour) and square, for placement training
 };
 
 // White-relative unrounded evaluation of the classical terms, with or without king safety.
@@ -89,6 +91,12 @@ int extract(const std::string& out, const std::vector<std::string>& data) {
         st::plan_features(b, Color::Black, r.psi_b);
         r.phase = static_cast<uint8_t>(std::min(24, b.game_phase()));
         r.stm = b.side_to_move() == Color::White ? 1 : -1;
+        for (int s2 = 0; s2 < 64 && r.npc < 32; ++s2) {
+            const Piece p = b.piece_at(static_cast<Square>(s2));
+            if (p == Piece::None) continue;
+            r.pc[r.npc] = static_cast<uint8_t>(static_cast<int>(piece_type_of(p)) + (color_of(p) == Color::White ? 0 : 6));
+            r.sq[r.npc] = static_cast<uint8_t>(s2); ++r.npc;
+        }
         int eg_total = 0;
         for (int side = 0; side < 2; ++side) {
             const Color c = side ? Color::Black : Color::White; const float sg = side ? -1.0f : 1.0f;
@@ -122,6 +130,31 @@ int extract(const std::string& out, const std::vector<std::string>& data) {
     return 0;
 }
 
+// 1-step move graph of each piece type on the board: pawns and rooks orthogonal
+// neighbours, bishops diagonal neighbours, knights knight moves, queens and kings
+// all eight neighbours.
+const std::vector<int>& move_graph(int t, int q) {
+    static std::vector<int> g[6][64];
+    static bool init = false;
+    if (!init) {
+        init = true;
+        for (int tt = 0; tt < 6; ++tt) for (int s = 0; s < 64; ++s) {
+            const int r = s / 8, f = s % 8;
+            for (int dr = -2; dr <= 2; ++dr) for (int df = -2; df <= 2; ++df) {
+                if (!dr && !df) continue;
+                const int rr = r + dr, ff = f + df;
+                if (rr < 0 || rr > 7 || ff < 0 || ff > 7) continue;
+                const int ad = std::abs(dr), af = std::abs(df);
+                bool e = false;
+                if (tt == 1) e = (ad == 1 && af == 2) || (ad == 2 && af == 1);
+                else if (ad <= 1 && af <= 1) e = tt == 2 ? (ad == 1 && af == 1) : (tt == 0 || tt == 3) ? (ad + af == 1) : true;
+                if (e) g[tt][s].push_back(rr * 8 + ff);
+            }
+        }
+    }
+    return g[t][q];
+}
+
 double sigmoid(double e, double K) { return 1.0 / (1.0 + std::exp(-K * e * std::log(10.0) / 400.0)); }
 
 struct Model { float w[KB][M][2][D + 1]; };
@@ -149,7 +182,7 @@ inline double plan_lse(const Model& m, const float* psi, int reg, int phase, dou
 }
 
 int train(const std::string& in_path, const std::string& out_path, bool drop_ks, const std::string& drop, int epochs, double lr, double l2,
-          double tau0, double tau1, int threads, uint32_t seed, const std::vector<size_t>& segs, double ldev, bool use_clamp, const std::string& init_weights, double k_fixed, int mplans, std::vector<int> zero_feats, bool group_init) {
+          double tau0, double tau1, int threads, uint32_t seed, const std::vector<size_t>& segs, double ldev, bool use_clamp, const std::string& init_weights, double k_fixed, int mplans, std::vector<int> zero_feats, bool group_init, bool train_pst, double lprox, double ldir, double qlr) {
     std::ifstream in(in_path, std::ios::binary);
     std::vector<Rec> recs;
     Rec r;
@@ -167,7 +200,42 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
         basev[i] = static_cast<float>((mg * x.phase + eg * (x.scale / 64.0) * (24 - x.phase)) / 24.0 + x.stm * tempo);
     }
     std::cout << "[ST] dropped groups:"; for (int g = 0; g < NG; ++g) if (!keep[g]) std::cout << ' ' << kGroup[g]; std::cout << "\n";
-    auto base = [&](const Rec& x) { return double(basev[&x - recs.data()]); };
+    // Placement (material + piece-square tables) as trainable parameters Q[t][e][sq]
+    // (material folded into every square), white-relative squares.
+    static const std::array<int, 64>* kTab[6][2] = {{&PST::PawnMG, &PST::PawnEG}, {&PST::KnightMG, &PST::KnightEG}, {&PST::BishopMG, &PST::BishopEG},
+                                                    {&PST::RookMG, &PST::RookEG}, {&PST::QueenMG, &PST::QueenEG}, {&PST::KingMG, &PST::KingEG}};
+    const int kMat[6][2] = {{g_eval_params.pawn_mg, g_eval_params.pawn_eg}, {g_eval_params.knight_mg, g_eval_params.knight_eg},
+                            {g_eval_params.bishop_mg, g_eval_params.bishop_eg}, {g_eval_params.rook_mg, g_eval_params.rook_eg},
+                            {g_eval_params.queen_mg, g_eval_params.queen_eg}, {0, 0}};
+    constexpr size_t NQ = 6 * 2 * 64;
+    std::vector<double> Q(NQ), Q0(NQ), qm(NQ, 0), qv(NQ, 0);
+    for (int t = 0; t < 6; ++t) for (int e = 0; e < 2; ++e) for (int q = 0; q < 64; ++q)
+        Q[(t * 2 + e) * 64 + q] = Q0[(t * 2 + e) * 64 + q] = kMat[t][e] + (*kTab[t][e])[static_cast<size_t>(q)];
+    auto placement_raw = [&](const Rec& x, double& mg, double& eg) {
+        mg = eg = 0;
+        for (int k = 0; k < x.npc; ++k) {
+            const int t = x.pc[k] % 6; const bool white = x.pc[k] < 6; const int q = white ? x.sq[k] : (x.sq[k] ^ 56);
+            const double sg = white ? 1.0 : -1.0;
+            mg += sg * Q[(t * 2 + 0) * 64 + q]; eg += sg * Q[(t * 2 + 1) * 64 + q];
+        }
+    };
+    if (train_pst) {
+        // basev keeps everything but placement; placement comes from Q.
+        for (size_t i = 0; i < recs.size(); ++i) {
+            const Rec& x = recs[i];
+            double mg = 0, eg = 0;
+            for (int g = 0; g < NG; ++g) if (keep[g]) { mg += x.g_mg[g]; eg += x.g_eg[g]; }
+            mg -= x.g_mg[0]; eg -= x.g_eg[0];  // group 0 = material + PST
+            const double tempo = (g_eval_params.tempo_mg * x.phase + g_eval_params.tempo_eg * (24 - x.phase)) / 24.0;
+            basev[i] = static_cast<float>((mg * x.phase + eg * (x.scale / 64.0) * (24 - x.phase)) / 24.0 + x.stm * tempo);
+        }
+        std::cout << "[ST] training placement (prox " << lprox << ", dirichlet " << ldir << ")\n";
+    }
+    auto base = [&](const Rec& x) {
+        double b = basev[&x - recs.data()];
+        if (train_pst) { double mg, eg; placement_raw(x, mg, eg); b += (mg * x.phase + eg * (x.scale / 64.0) * (24 - x.phase)) / 24.0; }
+        return b;
+    };
 
     // Fit K on the full classical evaluation.
     auto loss_base = [&](double K, const std::vector<uint32_t>& idx, bool full) {
@@ -245,9 +313,10 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
             const double tau = tau0 * std::pow(tau1 / tau0, frac);
             const size_t b1 = std::min(tr.size(), b0 + batch);
             std::vector<double> grad(NP, 0.0);
+            std::vector<double> gq(NQ, 0.0);
 #pragma omp parallel
             {
-                std::vector<double> g(NP, 0.0);
+                std::vector<double> g(NP, 0.0), g2(train_pst ? NQ : 0, 0.0);
 #pragma omp for nowait
                 for (size_t t = b0; t < b1; ++t) {
                     const Rec& x = recs[tr[t]]; double pw[M], pb[M];
@@ -255,6 +324,14 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
                     const double s = sigmoid(e, K);
                     const double dE = 2.0 * (s - x.y) * s * (1.0 - s) * K * ln10 / 400.0;
                     const double pm = x.phase / 24.0, pe = 1.0 - pm;
+                    if (train_pst) {
+                        const double wm = dE * pm, we = dE * pe * (x.scale / 64.0);
+                        for (int k = 0; k < x.npc; ++k) {
+                            const int t = x.pc[k] % 6; const bool white = x.pc[k] < 6; const int q = white ? x.sq[k] : (x.sq[k] ^ 56);
+                            const double sg = white ? 1.0 : -1.0;
+                            g2[(t * 2 + 0) * 64 + q] += sg * wm; g2[(t * 2 + 1) * 64 + q] += sg * we;
+                        }
+                    }
                     for (int side = 0; side < 2; ++side) {
                         const float* psi = side ? x.psi_b : x.psi_w; const int reg = side ? x.reg_b : x.reg_w;
                         const double* p = side ? pb : pw; const double sg = side ? -dE : dE;
@@ -268,7 +345,24 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
                     }
                 }
 #pragma omp critical
-                for (size_t k = 0; k < NP; ++k) grad[k] += g[k];
+                {
+                    for (size_t k = 0; k < NP; ++k) grad[k] += g[k];
+                    for (size_t k = 0; k < g2.size(); ++k) gq[k] += g2[k];
+                }
+            }
+            if (train_pst) {
+                // Placement update: data gradient, proximal pull to the classical tables,
+                // and Dirichlet energy Q^T L Q of each table on its piece's move graph.
+                for (int t = 0; t < 6; ++t) for (int e = 0; e < 2; ++e) for (int q = 0; q < 64; ++q) {
+                    const size_t k = (t * 2 + e) * 64 + q;
+                    if (t == 0 && (q < 8 || q >= 56)) continue;
+                    double lap = 0;
+                    for (int nb : move_graph(t, q)) if (!(t == 0 && (nb < 8 || nb >= 56))) lap += Q[k] - Q[(t * 2 + e) * 64 + nb];
+                    const double gk = gq[k] / double(b1 - b0) + lprox * (Q[k] - Q0[k]) + ldir * lap;
+                    qm[k] = 0.9 * qm[k] + 0.1 * gk; qv[k] = 0.999 * qv[k] + 0.001 * gk * gk;
+                    const double mh = qm[k] / (1 - std::pow(0.9, double(step + 1))), vh = qv[k] / (1 - std::pow(0.999, double(step + 1)));
+                    Q[k] -= qlr * lr * (frac < 0.8 ? 1.0 : 0.2 + 0.8 * (1.0 - frac) / 0.2) * mh / (std::sqrt(vh) + 1e-12);
+                }
             }
             const double inv = 1.0 / double(b1 - b0);
             const double lr_t = lr * (frac < 0.8 ? 1.0 : 0.2 + 0.8 * (1.0 - frac) / 0.2);
@@ -322,6 +416,12 @@ int train(const std::string& in_path, const std::string& out_path, bool drop_ks,
     for (int d = 0; d < D; ++d) { st::g_clamp_lo[d] = flo[d]; st::g_clamp_hi[d] = fhi[d]; }
     st::g_drop_king_safety = drop_ks;
     st::save_weights(out_path);
+    if (train_pst) {
+        std::ofstream o(out_path + ".pst");
+        for (int t = 0; t < 6; ++t) for (int e = 0; e < 2; ++e) { for (int q = 0; q < 64; ++q) o << std::lround(Q[(t * 2 + e) * 64 + q]) << ' '; o << "\n"; }
+        double dmax = 0; for (size_t k = 0; k < NQ; ++k) dmax = std::max(dmax, std::abs(Q[k] - Q0[k]));
+        std::cout << "[ST] placement written to " << out_path << ".pst (max change " << dmax << " cp)\n";
+    }
     std::cout << "[ST] wrote " << out_path << "\n";
     (void)threads;
     return 0;
@@ -409,7 +509,7 @@ int check(const std::string& data, const std::string& weights) {
 int main(int argc, char** argv) {
     Zobrist::init(); MoveGenerator::init(); Evaluator::init();
     std::string mode, in_path, out_path; std::vector<std::string> data;
-    double ldev = 0; bool use_clamp = false; std::string init_weights; double k_fixed = 0.9048; int mplans = M; std::vector<int> zero_feats; bool group_init = false;
+    double ldev = 0; bool use_clamp = false; std::string init_weights; double k_fixed = 0.9048; int mplans = M; std::vector<int> zero_feats; bool group_init = false; bool train_pst = false; double lprox = 0, ldir = 0, qlr = 0.05;
     std::vector<size_t> segs; std::string drop; bool drop_ks = false; int epochs = 12, threads = 2; double lr = 0.3, l2 = 1e-4, tau0 = 40, tau1 = 2; uint32_t seed = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -426,6 +526,10 @@ int main(int argc, char** argv) {
         else if (a == "--K" && i + 1 < argc) k_fixed = std::stod(argv[++i]);
         else if (a == "--mplans" && i + 1 < argc) mplans = std::stoi(argv[++i]);
         else if (a == "--group-init") group_init = true;
+        else if (a == "--pst") train_pst = true;
+        else if (a == "--lprox" && i + 1 < argc) lprox = std::stod(argv[++i]);
+        else if (a == "--ldir" && i + 1 < argc) ldir = std::stod(argv[++i]);
+        else if (a == "--qlr" && i + 1 < argc) qlr = std::stod(argv[++i]);
         else if (a == "--zero" && i + 1 < argc) { std::stringstream ss(argv[++i]); std::string t; while (std::getline(ss, t, ',')) zero_feats.push_back(std::stoi(t)); }
         else if (a == "--drop" && i + 1 < argc) drop = argv[++i];
         else if (a == "--seg" && i + 1 < argc) { std::stringstream ss(argv[++i]); std::string t; while (std::getline(ss, t, ',')) segs.push_back(std::stoul(t)); }
@@ -442,7 +546,7 @@ int main(int argc, char** argv) {
     omp_set_num_threads(threads);
 #endif
     if (mode == "extract") return extract(out_path, data);
-    if (mode == "train") return train(in_path, out_path, drop_ks, drop, epochs, lr, l2, tau0, tau1, threads, seed, segs, ldev, use_clamp, init_weights, k_fixed, mplans, zero_feats, group_init);
+    if (mode == "train") return train(in_path, out_path, drop_ks, drop, epochs, lr, l2, tau0, tau1, threads, seed, segs, ldev, use_clamp, init_weights, k_fixed, mplans, zero_feats, group_init, train_pst, lprox, ldir, qlr);
     std::cerr << "usage: tune_st --extract OUT DATA... | --train IN --out WEIGHTS [--drop-ks]\n";
     return 2;
 }

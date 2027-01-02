@@ -34,7 +34,11 @@ namespace st {
 
 constexpr int D  = 45;  // plan features per side (38 graph features + 7 classical group scores)
 constexpr int DG = 38;  // first classical group slot
-constexpr int M  = 8;   // plans (tropical monomials) per king region
+#ifndef ST_PLANS
+#define ST_PLANS 8
+#endif
+constexpr int M  = ST_PLANS;  // plans (tropical monomials) per king region
+constexpr int LN = (M + 7) / 8 * 8;  // plans padded to whole AVX2 lanes
 constexpr int KB = 16;  // enemy king regions x (side has a queen) x (side is to move)
 
 struct PlanWeights {
