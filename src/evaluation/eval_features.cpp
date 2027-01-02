@@ -304,6 +304,10 @@ static const AttackMaps& attack_maps(const Board& board) noexcept {
     return maps;
 }
 
+const Bitboard* EvalFeatures::attacks_by_type(const Board& board, Color c) {
+    return attack_maps(board).by_type[static_cast<size_t>(c)];
+}
+
 static Bitboard attacks_of(const Board& board, Color c, Bitboard /*occ*/) noexcept {
     return attack_maps(board).all[static_cast<size_t>(c)];
 }

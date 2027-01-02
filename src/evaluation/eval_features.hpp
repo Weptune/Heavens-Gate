@@ -40,6 +40,8 @@ public:
     static std::array<Bitboard, 64> KingAdjacentFilesMask;
 
     static void init();
+    // Attack sets of colour c by piece type (pawn..king), cached per position.
+    static const Bitboard* attacks_by_type(const Board& board, Color c);
 
     static ScorePair evaluate_pawn_structure(const Board& board, Color side);
     static ScorePair evaluate_passed_pawns(const Board& board, Color side);

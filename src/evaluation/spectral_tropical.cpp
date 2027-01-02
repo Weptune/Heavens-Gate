@@ -100,17 +100,12 @@ void plan_features(const Board& board, Color c, float* psi) {
     const Bitboard op_pawns = board.pieces(make_piece(o, PieceType::Pawn));
     const Square ek = board.king_square(o), mk = board.king_square(c);
 
-    // Attack maps of both colours by piece type.
-    Bitboard att[2][6]{};
-    for (int side = 0; side < 2; ++side) {
-        const Color s = side == 0 ? c : o;
-        att[side][0] = pawn_attacks(board.pieces(make_piece(s, PieceType::Pawn)), s);
-        for (Bitboard b = board.pieces(make_piece(s, PieceType::Knight)); b;) att[side][1] |= AttackMasks::knight_attacks(pop_lsb(b));
-        for (Bitboard b = board.pieces(make_piece(s, PieceType::Bishop)); b;) att[side][2] |= AttackMasks::bishop_attacks(pop_lsb(b), occ);
-        for (Bitboard b = board.pieces(make_piece(s, PieceType::Rook)); b;) att[side][3] |= AttackMasks::rook_attacks(pop_lsb(b), occ);
-        for (Bitboard b = board.pieces(make_piece(s, PieceType::Queen)); b;) att[side][4] |= AttackMasks::queen_attacks(pop_lsb(b), occ);
-        const Square k = board.king_square(s);
-        if (k != Square::None) att[side][5] = AttackMasks::king_attacks(k);
+    // Attack maps of both colours by piece type (shared with the classical terms).
+    Bitboard att[2][6];
+    {
+        const Bitboard* a = EvalFeatures::attacks_by_type(board, c);
+        const Bitboard* b = EvalFeatures::attacks_by_type(board, o);
+        for (int t = 0; t < 6; ++t) { att[0][t] = a[t]; att[1][t] = b[t]; }
     }
     const Bitboard my_all = att[0][0] | att[0][1] | att[0][2] | att[0][3] | att[0][4] | att[0][5];
     const Bitboard op_nok = att[1][0] | att[1][1] | att[1][2] | att[1][3] | att[1][4];
